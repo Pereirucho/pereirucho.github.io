@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Política de privacidade — Belisco</title>
+<meta name="theme-color" content="#D7263D">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#FFFDF9,#141218);--ink:light-dark(#1B1A1F,#F3EEE8);--ink2:light-dark(#5E5A57,#B5ADA6);--bd:light-dark(#EADFD3,#332e38);--acc:light-dark(#C81E33,#FF7A89)}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 Inter,system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:40px 22px 64px}
+a{color:var(--acc)}
+h1{font:700 36px/1.15 "DM Sans",system-ui,sans-serif;margin:24px 0 6px}
+h2{font:700 22px/1.2 "DM Sans",system-ui,sans-serif;margin:34px 0 8px}
+.meta{color:var(--ink2);font-size:15px}
+.back{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-weight:600}
+.back img{width:26px;height:26px}
+li{margin:6px 0}
+code{font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="./"><img src="icon.svg" alt="">Belisco</a>
+<h1>Política de privacidade</h1>
+<p class="meta">Última atualização: 21 de dezembro de 2026</p>
+
+<p>O Belisco é um aplicativo de notas gratuito, desenvolvido por João Pereira. Esta política explica quais dados o Belisco usa, onde eles ficam e o que é feito com eles. Em resumo: <b>o Belisco não tem servidor, não cria contas e não recebe as suas notas.</b></p>
+
+<h2>1. Onde ficam as suas notas</h2>
+<p>Tudo o que você escreve no Belisco (textos, listas, tabelas, imagens, desenhos, áudios e anexos) é salvo no próprio aparelho em que você usa o app: no armazenamento do navegador, na versão web, ou na pasta de dados do aplicativo, na versão de computador. O desenvolvedor não tem acesso a esses dados.</p>
+
+<h2>2. Sincronização (opcional)</h2>
+<p>Se você ativar a sincronização, as notas vão <b>diretamente do seu aparelho para o serviço que você escolher</b>, sem passar por nenhum servidor do Belisco:</p>
+<ul>
+<li><b>Google Drive:</b> o Belisco pede apenas a permissão <code>drive.appdata</code>, que dá acesso a uma pasta de dados própria do app, oculta no seu Drive. Ele não consegue ver, abrir nem alterar os seus outros arquivos do Google Drive.</li>
+<li><b>OneDrive:</b> o Belisco pede apenas acesso à pasta do próprio app (<code>Files.ReadWrite.AppFolder</code>), dentro de "Aplicativos" no seu OneDrive.</li>
+<li><b>Pasta do computador:</b> o Belisco grava os arquivos de sincronização na pasta "Belisco App", dentro da pasta que você escolher. Quem sincroniza essa pasta é o programa que você já usa (Dropbox, iCloud Drive, Syncthing etc.).</li>
+</ul>
+<p>Se você ligar a opção <b>"Criptografar na nuvem"</b>, as notas são criptografadas no seu aparelho antes de sair dele, com uma senha que só você conhece. Nesse caso, nem o serviço de nuvem consegue ler o conteúdo.</p>
+<p>O login no Google ou na Microsoft é feito nas páginas oficiais desses serviços. O Belisco recebe apenas uma autorização de acesso, guardada no seu aparelho, e nunca vê a sua senha.</p>
+
+<h2>3. Uso de dados das APIs do Google</h2>
+<p>O uso e a transferência, para qualquer outro aplicativo, das informações recebidas das APIs do Google pelo Belisco seguem a <a href="https://developers.google.com/terms/api-services-user-data-policy">Política de Dados do Usuário dos Serviços de API do Google</a>, incluindo os requisitos de Uso Limitado. Na prática:</p>
+<ul>
+<li>os dados do Google Drive são usados <b>somente</b> para sincronizar as suas notas entre os seus aparelhos;</li>
+<li>eles não são enviados ao desenvolvedor nem a terceiros, não são vendidos e não são usados para publicidade;</li>
+<li>eles não são usados para treinar modelos de inteligência artificial.</li>
+</ul>
+
+<h2>4. Recursos de inteligência artificial (opcionais)</h2>
+<p>O Belisco pode resumir notas e transcrever áudios, mas só quando você pede e só com o serviço que você mesmo configurar:</p>
+<ul>
+<li><b>No seu computador</b> (Ollama, Whisper ou o modelo do próprio navegador): nada sai do seu computador ou da sua rede.</li>
+<li><b>Anthropic (Claude)</b>, com uma chave de API sua: o texto da nota que você pediu para resumir é enviado diretamente do seu aparelho para a Anthropic, sob os termos da sua própria conta nessa empresa. A chave fica guardada no seu aparelho.</li>
+</ul>
+<p>Os dados que você recebe do Google Drive não são enviados a esses serviços, a não ser que você mesmo peça o resumo de uma nota.</p>
+
+<h2>5. O que o Belisco não faz</h2>
+<ul>
+<li>Não coleta estatísticas de uso nem relatórios de erro.</li>
+<li>Não usa cookies de rastreamento nem mostra anúncios.</li>
+<li>Não vende nem compartilha dados com ninguém.</li>
+</ul>
+
+<h2>6. Seus controles</h2>
+<ul>
+<li><b>Exportar:</b> em "Sincronização e dados", exporte todas as notas em Markdown ou como cofre do Obsidian.</li>
+<li><b>Apagar:</b> apague as notas no app. Para remover os dados de todos os aparelhos, apague também os dados do Belisco no serviço de nuvem. No Google Drive, isso fica em Configurações › Gerenciar apps › Belisco › "Excluir dados ocultos do app".</li>
+<li><b>Revogar o acesso:</b> retire a permissão do Belisco em <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a> (Google) ou em <a href="https://account.live.com/consent/Manage">account.live.com/consent/Manage</a> (Microsoft).</li>
+</ul>
+
+<h2>7. Crianças</h2>
+<p>O Belisco não é direcionado a menores de 13 anos e não coleta dados pessoais de ninguém.</p>
+
+<h2>8. Mudanças nesta política</h2>
+<p>Se esta política mudar, a nova versão será publicada nesta página, com a data de atualização no topo.</p>
+
+<h2>9. Contato</h2>
+<p>Dúvidas sobre privacidade: <a href="mailto:jgpereira@gmail.com">jgpereira@gmail.com</a>.</p>
+</main>
+</body>
+</html>

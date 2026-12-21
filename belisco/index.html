@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Belisco — notas rápidas, suas e sem complicação</title>
+<meta name="description" content="Belisco é um app de notas grátis e em português: pastas, tags, listas de tarefas, tabelas, desenhos e áudio. Funciona sem internet e sincroniza com o seu próprio Google Drive, OneDrive ou uma pasta sua.">
+<meta name="theme-color" content="#D7263D">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta property="og:title" content="Belisco — notas rápidas, suas e sem complicação">
+<meta property="og:description" content="App de notas grátis e em português. Suas notas ficam no seu aparelho e no seu próprio Drive.">
+<meta property="og:image" content="https://pereirucho.github.io/belisco/icon-512.png">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/dm-sans@5.0.18/700.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5.0.18/400.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/inter@5.0.18/600.css">
+<style>
+:root{color-scheme:light dark;--r:#D7263D;--rd:#B01C31;--creme:#FFF6EC;
+--bg:light-dark(#FFFDF9,#141218);--bg2:light-dark(#F8F1E9,#1d1a22);--ink:light-dark(#1B1A1F,#F3EEE8);--ink2:light-dark(#5E5A57,#B5ADA6);
+--bd:light-dark(#EADFD3,#332e38);--acc:light-dark(#C81E33,#FF7A89);--card:light-dark(#fff,#1f1c24)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"DM Sans",Inter,system-ui,sans-serif;font-weight:700;line-height:1.1;margin:0 0 .45em;letter-spacing:-.02em;text-wrap:balance}
+p{margin:0 0 1em;text-wrap:pretty}
+a{color:var(--acc)}
+.w{max-width:1080px;margin:0 auto;padding:0 22px}
+nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--bd)}
+nav .w{display:flex;align-items:center;gap:18px;height:60px}
+.logo{display:flex;align-items:center;gap:10px;font:700 20px "DM Sans",sans-serif;color:var(--ink);text-decoration:none}
+.logo img{width:32px;height:32px}
+nav .links{margin-left:auto;display:flex;gap:20px;font-size:15px}
+nav .links a{color:var(--ink2);text-decoration:none}nav .links a:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:13px 22px;border-radius:12px;background:var(--r);color:#fff;font-weight:600;text-decoration:none;border:0;font-size:16px}
+.btn:hover{background:var(--rd)}
+.btn.sec{background:transparent;color:var(--ink);border:1.5px solid var(--bd)}.btn.sec:hover{background:var(--bg2)}
+header{padding:72px 0 56px}
+header .w{display:grid;grid-template-columns:1.05fr 1fr;gap:48px;align-items:center}
+.kick{display:inline-block;font-size:14px;font-weight:600;color:var(--acc);margin-bottom:14px}
+h1{font-size:clamp(38px,5.4vw,60px)}
+.lead{font-size:20px;color:var(--ink2);max-width:34em}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:26px}
+.small{font-size:14px;color:var(--ink2);margin-top:14px}
+/* janela ilustrativa do app */
+.mock{background:var(--card);border:1px solid var(--bd);border-radius:16px;box-shadow:0 24px 60px -24px rgba(0,0,0,.35);overflow:hidden;font-size:13px}
+.mock .bar{height:34px;display:flex;align-items:center;gap:7px;padding:0 12px;background:var(--bg2);border-bottom:1px solid var(--bd)}
+.mock .bar i{width:11px;height:11px;border-radius:50%;background:#ff5f57}.mock .bar i:nth-child(2){background:#febc2e}.mock .bar i:nth-child(3){background:#28c840}
+.mock .in{display:grid;grid-template-columns:150px 1fr;min-height:300px}
+.mock .side{background:var(--bg2);border-right:1px solid var(--bd);padding:12px 10px;color:var(--ink2)}
+.mock .side b{display:block;color:var(--ink);font-size:12px;margin:8px 0 6px}
+.mock .side div{padding:4px 8px;border-radius:7px;margin-bottom:2px}
+.mock .side .on{background:var(--r);color:#fff}
+.mock .ed{padding:18px 22px}
+.mock .ed h4{font:700 20px "DM Sans",sans-serif;margin:0 0 10px}
+.mock .t{display:flex;align-items:center;gap:9px;margin:7px 0}
+.mock .t span{width:15px;height:15px;border-radius:50%;border:2px solid var(--bd);flex:none}
+.mock .t.d span{background:var(--r);border-color:var(--r);box-shadow:inset 0 0 0 3px var(--card)}
+.mock .t.d{color:var(--ink2);text-decoration:line-through}
+.mock .tag{display:inline-block;margin-top:12px;padding:2px 9px;border-radius:20px;background:color-mix(in srgb,var(--r) 14%,transparent);color:var(--acc);font-size:12px}
+section{padding:64px 0;border-top:1px solid var(--bd)}
+h2{font-size:clamp(28px,3.6vw,40px)}
+.sub{color:var(--ink2);font-size:18px;max-width:40em;margin-bottom:34px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:22px}
+.card h3{font-size:19px;margin-bottom:6px}
+.card p{margin:0;color:var(--ink2);font-size:15.5px}
+.ic{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;background:color-mix(in srgb,var(--r) 12%,transparent);color:var(--acc);margin-bottom:12px}
+.ic svg{width:21px;height:21px}
+.priv{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:start}
+.priv ul{margin:0;padding:0;list-style:none}
+.priv li{padding:12px 0;border-bottom:1px solid var(--bd)}
+.priv li b{display:block}
+.priv li span{color:var(--ink2);font-size:15.5px}
+.dl{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.dl .card{display:flex;flex-direction:column;gap:6px}
+.dl .card .btn{margin-top:auto;justify-content:center;padding:11px 16px;font-size:15px}
+.dl .card p{font-size:14.5px;margin-bottom:12px}
+code{font:14px ui-monospace,Menlo,Consolas,monospace;background:var(--bg2);border:1px solid var(--bd);padding:2px 6px;border-radius:6px}
+.faq details{border-bottom:1px solid var(--bd);padding:14px 0}
+.faq summary{cursor:pointer;font-weight:600}
+.faq p{color:var(--ink2);margin:10px 0 0}
+footer{padding:36px 0 48px;border-top:1px solid var(--bd);color:var(--ink2);font-size:14.5px}
+footer .w{display:flex;flex-wrap:wrap;gap:12px 26px;align-items:center}
+footer a{color:var(--ink2)}
+@media (max-width:900px){header .w,.priv{grid-template-columns:1fr}.grid{grid-template-columns:1fr 1fr}.dl{grid-template-columns:1fr 1fr}nav .links{display:none}header{padding-top:44px}}
+@media (max-width:560px){.grid,.dl{grid-template-columns:1fr}.mock .in{grid-template-columns:1fr}.mock .side{display:none}}
+</style>
+</head>
+<body>
+<nav><div class="w">
+  <a class="logo" href="./"><img src="icon.svg" alt="">Belisco</a>
+  <div class="links"><a href="#recursos">Recursos</a><a href="#privacidade">Privacidade</a><a href="#baixar">Baixar</a><a href="#duvidas">Dúvidas</a></div>
+  <a class="btn" href="app/" style="padding:9px 16px;font-size:15px">Abrir no navegador</a>
+</div></nav>
+
+<header><div class="w">
+  <div>
+    <span class="kick">Grátis · em português · sem cadastro</span>
+    <h1>Suas notas, do jeito rápido.</h1>
+    <p class="lead">O Belisco anota ideias, listas de compras, tarefas e reuniões em segundos. Funciona sem internet e guarda tudo no seu aparelho e, se você quiser, no seu próprio Google Drive.</p>
+    <div class="cta"><a class="btn" href="#baixar">Baixar o Belisco</a><a class="btn sec" href="app/">Usar no navegador</a></div>
+    <p class="small">Windows, Mac, Linux, iPad e celular (pelo navegador).</p>
+  </div>
+  <div class="mock" aria-hidden="true">
+    <div class="bar"><i></i><i></i><i></i></div>
+    <div class="in">
+      <div class="side"><b>Pastas</b><div>Todas as notas</div><div class="on">Casa</div><div>Trabalho</div><div>Ideias</div><b>Tags</b><div>#mercado</div><div>#viagem</div></div>
+      <div class="ed"><h4>Lista de compras</h4>
+        <div class="t d"><span></span>Leite</div><div class="t d"><span></span>Pão</div><div class="t"><span></span>Café</div><div class="t"><span></span>Frutas para a semana</div><div class="t"><span></span>Detergente</div>
+        <span class="tag">#mercado</span></div>
+    </div>
+  </div>
+</div></header>
+
+<section id="recursos"><div class="w">
+  <h2>Tudo o que uma nota precisa</h2>
+  <p class="sub">Sem menus escondidos. Comece a escrever e o resto aparece quando você precisa.</p>
+  <div class="grid">
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div><h3>Pastas e tags</h3><p>Organize por pastas, marque com #tags e use pastas inteligentes que se montam sozinhas.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 4 4 8-9"/><path d="M14 17h6"/></svg></div><h3>Tarefas e tabelas</h3><p>Listas para marcar, tabelas simples e links entre notas com <code>[[</code>.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19c4 0 7-3 7-7"/><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3z"/><path d="M5 12c0 4 3 7 7 7v3"/></svg></div><h3>Áudio, desenhos e anexos</h3><p>Grave áudio, desenhe à mão, cole imagens e anexe arquivos direto na nota.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div><h3>Notas com senha</h3><p>Bloqueie uma nota e ela fica criptografada, com anexos e tudo, no aparelho e na nuvem.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></div><h3>Nota rápida</h3><p>Um atalho abre a captura de qualquer lugar do computador. Escreveu, salvou.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M9 9h6v6H9z"/></svg></div><h3>Leve para onde quiser</h3><p>Exporte tudo em Markdown ou como cofre do Obsidian. Suas notas nunca ficam presas.</p></div>
+  </div>
+</div></section>
+
+<section id="privacidade"><div class="w priv">
+  <div>
+    <h2>Suas notas são suas</h2>
+    <p class="sub">O Belisco não tem servidor nem conta. Ninguém além de você lê o que você escreve.</p>
+    <a class="btn sec" href="privacidade.html">Ler a política de privacidade</a>
+  </div>
+  <ul>
+    <li><b>Fica no seu aparelho</b><span>As notas são salvas no próprio computador, tablet ou celular, e funcionam sem internet.</span></li>
+    <li><b>Sincroniza com o que já é seu</b><span>Google Drive, OneDrive ou uma pasta que você escolher. O Belisco usa só uma área própria dele: não vê seus outros arquivos.</span></li>
+    <li><b>Criptografia opcional na nuvem</b><span>Com ela ligada, nem o serviço de nuvem consegue ler suas notas.</span></li>
+    <li><b>Sem propaganda e sem rastreamento</b><span>O app não coleta dados de uso e não mostra anúncios.</span></li>
+  </ul>
+</div></section>
+
+<section id="baixar"><div class="w">
+  <h2>Baixar o Belisco</h2>
+  <p class="sub">Escolha o seu sistema. É grátis e não pede cadastro.</p>
+  <div class="dl">
+    <div class="card"><h3>Windows</h3><p>Windows 10 e 11. Baixe o instalador que termina em <code>.exe</code>.</p><a class="btn" href="https://github.com/Pereirucho/pereirucho.github.io/releases/latest">Baixar para Windows</a></div>
+    <div class="card"><h3>Mac</h3><p>Macs com processador Intel ou Apple. Baixe o arquivo que termina em <code>.dmg</code>.</p><a class="btn" href="https://github.com/Pereirucho/pereirucho.github.io/releases/latest">Baixar para Mac</a></div>
+    <div class="card"><h3>Linux</h3><p>O arquivo <code>.AppImage</code> roda em qualquer distribuição. Também há <code>.deb</code> e <code>.rpm</code>.</p><a class="btn" href="https://github.com/Pereirucho/pereirucho.github.io/releases/latest">Baixar para Linux</a></div>
+    <div class="card"><h3>iPad, celular e navegador</h3><p>Abra no navegador e use "Adicionar à Tela de Início" para ter o ícone.</p><a class="btn" href="app/">Abrir o Belisco</a></div>
+  </div>
+  <p class="small" style="margin-top:20px">Usa a <a href="https://pereirucho.github.io/framboesa-os-apt/">Framboesa OS</a>? O Belisco já vem instalado e se atualiza junto com o sistema.</p>
+</div></section>
+
+<section id="duvidas"><div class="w faq">
+  <h2>Dúvidas</h2>
+  <details><summary>Preciso criar uma conta?</summary><p>Não. O Belisco funciona sem conta. Para sincronizar entre aparelhos, você conecta a sua própria conta do Google ou da Microsoft, ou escolhe uma pasta que já sincroniza (Dropbox, iCloud Drive, Syncthing).</p></details>
+  <details><summary>O Belisco consegue ver os arquivos do meu Google Drive?</summary><p>Não. Ele pede só acesso à pasta de dados do próprio app, que fica oculta no seu Drive. Seus documentos, fotos e outros arquivos não ficam visíveis para ele.</p></details>
+  <details><summary>E se eu parar de usar?</summary><p>Exporte as notas em Markdown ou como cofre do Obsidian a qualquer momento, em "Sincronização e dados". Para tirar o acesso ao Drive, remova o Belisco em <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p></details>
+  <details><summary>Tem inteligência artificial?</summary><p>É opcional. Você pode resumir notas e transcrever áudio com programas que rodam no seu computador (Ollama, Whisper) ou com uma chave sua da Anthropic. Nada é enviado sem você pedir.</p></details>
+  <details><summary>Quanto custa?</summary><p>Nada. O Belisco é gratuito.</p></details>
+</div></section>
+
+<footer><div class="w">
+  <span>© 2026 Belisco</span>
+  <a href="privacidade.html">Privacidade</a>
+  <a href="termos.html">Termos de uso</a>
+  <a href="mailto:jgpereira@gmail.com">Contato</a>
+</div></footer>
+</body>
+</html>
