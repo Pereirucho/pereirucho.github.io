@@ -188,7 +188,7 @@
   function itemDlg(n, it, info) {
     return new Promise(res => {
       let out = null, del = false, qkey = it.key || ''; const tr = n.trip;
-      const d = askDlg(`<h3>${it.id ? 'Corrigir comprovante' : 'Confira os dados do comprovante'}</h3>${info ? `<p class="pinfo">${info}</p>` : ''}<div class="pform">
+      const d = askDlg(`<h3>${it.id ? 'Corrigir comprovante' : 'Confira os dados do comprovante' + (it.cnt || '')}</h3>${info ? `<p class="pinfo">${info}</p>` : ''}<div class="pform">
         ${it.thumb ? `<img class="pthumb" src="${it.thumb}" alt="Comprovante">` : ''}
         <div class="prow"><label>Data<input id="id" type="date" value="${esc(it.date || '')}"></label><label>Valor<input id="iv" inputmode="decimal" value="${it.val ? String(it.val.toFixed(2)).replace('.', ',') : ''}" placeholder="0,00"></label><label>Moeda<select id="im">${opts(CURS, it.cur || tr.cur || 'BRL')}</select></label></div>
         <label>Estabelecimento<input id="ie" value="${esc(it.est || '')}"></label>
@@ -199,7 +199,7 @@
         const v = num(x.querySelector('#iv').value);
         out = { ...it, date: x.querySelector('#id').value, val: v, cur: x.querySelector('#im').value, est: x.querySelector('#ie').value.trim(), cat: x.querySelector('#ic').value,
           pay: x.querySelector('#ip').value, cnpj: x.querySelector('#ij').value.trim(), proj: x.querySelector('#ipj').value.trim(), cc: x.querySelector('#icc').value.trim(), key: qkey };
-        delete out.thumb; delete out.raw; delete out.qr;
+        delete out.thumb; delete out.raw; delete out.qr; delete out.cnt;
       });
       const b = d.querySelector('#idel'); if (b) b.onclick = () => { del = true; d.close(); };
       const qb = d.querySelector('#iqr'); if (qb) qb.onclick = async () => {
@@ -408,9 +408,9 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
   async function refreshBar() { const b = $('#pia'); if (b) { const c = await aiCfg(); b.textContent = c ? '✦ IA ligada' : 'Conectar IA'; b.classList.toggle('iaon', !!c); } }
 
   const W_ = el => el.naturalWidth ? el : Object.assign(el, { naturalWidth: el.width, naturalHeight: el.height });
-  async function addReceipt(n, file) {
+  async function addReceipt(n, file, cnt = '') {
     const tr = n.trip; let info = '', img = null, r = {};
-    const wait = askDlg(`<h3>Lendo o comprovante…</h3><p id="pst">Preparando</p><p class="pinfo">Na primeira vez o leitor é baixado (alguns MB). Depois funciona sem internet.</p>`, () => { });
+    const wait = askDlg(`<h3>Lendo o comprovante${cnt}…</h3><p id="pst">Preparando</p><p class="pinfo">Na primeira vez o leitor é baixado (alguns MB). Depois funciona sem internet.</p>`, () => { });
     const st = wait.querySelector('#pst');
     const ac = await aiCfg();
     if (ac) {
@@ -429,7 +429,7 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
     const dup = tr.items.find(x => (r.key && x.key === r.key) || (r.val && x.val === r.val && x.date === r.date && ((r.cnpj && x.cnpj === r.cnpj) || (!r.cnpj && r.est && x.est === r.est))));
     if (dup) info = '⚠ Parece que este comprovante já foi lançado nesta viagem (mesma data, valor e estabelecimento). ' + info;
     const thumb = img ? URL.createObjectURL(await toJpeg(img, 360, 0.7)) : '';
-    const it = await itemDlg(n, { ...r, cur: r.cur || tr.cur || 'BRL', date: r.date || today(), thumb }, info); if (thumb) URL.revokeObjectURL(thumb);
+    const it = await itemDlg(n, { ...r, cnt, cur: r.cur || tr.cur || 'BRL', date: r.date || today(), thumb }, info); if (thumb) URL.revokeObjectURL(thumb);
     if (!it || it === 'del') return;
     it.id = uid();
     const aid = uid(); let kind = 'photo', ext = '.jpg';
@@ -609,7 +609,7 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
   function onRender(n) {
     if (!tripOf(n) || !$('#ed')) return;
     const tb = $('#tb'); if (!tb || $('#tripbar')) return;
-    tb.insertAdjacentHTML('afterend', `<div id="tripbar"><button id="pcam" class="btnr">📷 Adicionar comprovante</button><input id="pfile" type="file" accept="image/*" capture="environment" hidden>
+    tb.insertAdjacentHTML('afterend', `<div id="tripbar"><button id="pcam" class="btnr">📷 Adicionar comprovante</button>${matchMedia('(pointer:coarse)').matches ? '<input id="pfile" type="file" accept="image/*" capture="environment" hidden>' : '<input id="pfile" type="file" accept="image/*,application/pdf,.pdf" multiple hidden>'}
       <button id="pgal" title="Escolher foto já tirada ou recibo em PDF (Uber, 99, hotel…)">Foto ou PDF</button><input id="pfile2" type="file" accept="image/*,application/pdf,.pdf" multiple hidden>
       <span class="grow"></span><button id="pia" title="Ler os comprovantes com IA (opcional)">Conectar IA</button><button id="ptrip">Dados da viagem</button><button id="pcsv">Exportar</button></div>`);
     refreshBar();
@@ -626,11 +626,22 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
     }
     const row = e.target.closest('#ed .trip tr[data-item]'); if (row) { editItem(n, row.dataset.item); return; }
   });
+  // arrastar fotos/PDFs para dentro da nota da viagem lanca cada um como comprovante
+  document.addEventListener('drop', e => {
+    const n = getNote(V.note); if (!tripOf(n) || !e.target.closest || !e.target.closest('#ed, #tripbar, #main')) return;
+    const files = [...(e.dataTransfer && e.dataTransfer.files || [])].filter(f => /^image\//.test(f.type) || isPdf(f)); if (!files.length) return;
+    e.preventDefault(); e.stopPropagation(); addMany(n, files);
+  }, true);
+  document.addEventListener('dragover', e => { if (tripOf(getNote(V.note)) && e.target.closest && e.target.closest('#ed, #tripbar, #main') && [...(e.dataTransfer.types || [])].includes('Files')) e.preventDefault(); }, true);
+  let queue = Promise.resolve();
+  function addMany(n, files) { // um de cada vez, na ordem, mesmo se a pessoa escolher varios ou arrastar de novo
+    files.forEach((f, i) => { queue = queue.then(() => addReceipt(n, f, files.length > 1 ? ` (${i + 1} de ${files.length})` : '')).catch(() => { }); });
+  }
   document.addEventListener('change', async e => {
     if (e.target.id !== 'pfile' && e.target.id !== 'pfile2') return;
     const n = getNote(V.note); if (!tripOf(n)) return;
     const files = [...e.target.files]; e.target.value = '';
-    for (const f of files) await addReceipt(n, f);
+    addMany(n, files);
   });
   // botao "Nova viagem" na barra da lista
   function addNewButton() { const sb = $('#sb'); if (sb && !$('#pnew')) $('#new').insertAdjacentHTML('beforebegin', '<button id="pnew" title="Nova viagem (Belisco Pro)">✈</button>'); }
