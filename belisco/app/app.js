@@ -305,7 +305,7 @@ function newNote() {
   const f = V.sel.type === 'folder' ? V.sel.id : (S.folders[0] && S.folders[0].id) || null;
   const n = { id: uid(), html: '<h1><br></h1><div><br></div>', folder: f, pinned: false, created: Date.now(), updated: Date.now() };
   S.notes.push(n); V.note = n.id; if (V.sel.type === 'trash') V.sel = { type: 'all', id: null }; V.q = ''; $('#q').value = '';
-  persist(); refresh(); document.getElementById('app').className = 'ed';
+  persist(); refresh(); go('ed');
   const ed = $('#ed'); if (ed) { ed.focus(); const r = document.createRange(); r.selectNodeContents(ed.firstChild); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
 }
 function refresh() { renderSide(); renderList(); renderMain(); }
@@ -563,8 +563,19 @@ function toggleSrc() {
 }
 const dayKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+/* navegacao no celular: Pastas > lista > nota, com o botao/gesto Voltar do aparelho */
+let navDepth = 0;
+const narrowW = () => matchMedia('(max-width:600px)').matches, midW = () => matchMedia('(max-width:900px)').matches;
+const navLvl = c => c === 'ed' ? (narrowW() ? 2 : midW() ? 1 : 0) : (c === 'lst' && narrowW() ? 1 : 0);
+function go(cls) {
+  const a = $('#app'); if (!a) return; const from = navLvl(a.className), to = navLvl(cls); a.className = cls;
+  for (let i = from; i < to; i++) { history.pushState({ fosNav: 1 }, ''); navDepth++; }
+}
+function popView() { const a = $('#app'); a.className = a.className === 'ed' && narrowW() ? 'lst' : ''; }
+function goBack() { if (navDepth > 0) history.back(); else popView(); }
+addEventListener('popstate', () => { if (navDepth > 0) navDepth--; if (!QUICK && $('#app') && $('#app').className) popView(); });
 function makeNote(html, folder, extra = {}) { const n = { id: uid(), html, folder, pinned: false, created: Date.now(), updated: Date.now(), ...extra }; S.notes.push(n); return n; }
-function openNote(n) { V.sel = { type: 'all', id: null }; V.q = ''; const q = $('#q'); if (q) q.value = ''; V.note = n.id; $('#app').className = 'ed'; persist(); refresh(); const ed = $('#ed'); if (ed) ed.focus(); }
+function openNote(n) { V.sel = { type: 'all', id: null }; V.q = ''; const q = $('#q'); if (q) q.value = ''; V.note = n.id; go('ed'); persist(); refresh(); const ed = $('#ed'); if (ed) ed.focus(); }
 function dailyNote() {
   const d = new Date(), key = dayKey(d); let n = S.notes.find(x => x.daily === key && !x.deleted);
   if (!n) { let f = S.folders.find(x => x.name === 'Diário'); if (!f) { f = { id: uid(), name: 'Diário', parent: null }; S.folders.push(f); }
@@ -679,14 +690,14 @@ function bind() {
   $('#side').onclick = e => {
     const it = e.target.closest('.item'); if (e.target.closest('#addf')) return addFolder(); if (e.target.closest('#adds')) return addSmart();
     if (!it) return; if (it.id === 'cfg') return settings(); if (it.id === 'look') return appearance(); if (it.id === 'daily') return dailyNote();
-    V.sel = { type: it.dataset.t, id: it.dataset.i || null }; V.note = null; document.getElementById('app').className = 'lst'; refresh();
+    V.sel = { type: it.dataset.t, id: it.dataset.i || null }; V.note = null; go('lst'); refresh();
   };
   $('#side').oncontextmenu = e => { const it = e.target.closest('.item[data-t=folder],.item[data-t=smart]'); if (!it) return; e.preventDefault();
     pop(it, [['Renomear', async () => { const o = it.dataset.t === 'folder' ? S.folders.find(f => f.id === it.dataset.i) : S.smart.find(f => f.id === it.dataset.i); const nn = await ask('Novo nome', o.name); if (nn) { o.name = nn; persist(); refresh(); } }],
       ['Apagar', async () => { if (!await yes('Apagar? As notas ficam sem pasta.')) return; if (it.dataset.t === 'folder') { S.folders = S.folders.filter(f => f.id !== it.dataset.i); S.folders.forEach(f => { if (f.parent === it.dataset.i) f.parent = null; }); S.notes.forEach(n => { if (n.folder === it.dataset.i) n.folder = null; }); } else S.smart = S.smart.filter(f => f.id !== it.dataset.i); V.sel = { type: 'all', id: null }; persist(); refresh(); }]]); };
   $('#side').ondragover = e => { const it = e.target.closest('.item[data-t=folder]'); $$('.drop').forEach(x => x.classList.remove('drop')); if (it) { e.preventDefault(); it.classList.add('drop'); } };
   $('#side').ondrop = e => { const it = e.target.closest('.item[data-t=folder]'); const id = e.dataTransfer.getData('text/plain'); if (it && id) { const n = getNote(id); if (n) { n.folder = it.dataset.i; persist(); refresh(); } } };
-  $('#notes').onclick = e => { const el = e.target.closest('.note'); if (!el) return; V.note = el.dataset.id; document.getElementById('app').className = 'ed'; renderList(); renderMain(); };
+  $('#notes').onclick = e => { const el = e.target.closest('.note'); if (!el) return; V.note = el.dataset.id; go('ed'); renderList(); renderMain(); };
   $('#notes').ondragstart = e => { const el = e.target.closest('.note'); if (el) e.dataTransfer.setData('text/plain', el.dataset.id); };
   $('#q').oninput = e => { V.q = e.target.value; renderList(); };
   $('#new').onclick = newNote;
@@ -706,7 +717,7 @@ function bind() {
     const xa = e.target.closest('#ed a[href]:not([data-note])'); if (xa && (e.ctrlKey || e.metaKey)) { window.open(xa.href, '_blank'); return; }
     const li = e.target.closest('#ed ul.todos > li'); if (li && e.clientX - li.getBoundingClientRect().left < 26) { li.classList.toggle('done'); touch(); return; }
     const b = e.target.closest('button'); if (!b) return; const n = getNote(V.note); const id = b.id;
-    if (id === 'bk') { document.getElementById('app').className = 'lst'; }
+    if (id === 'bk') { goBack(); }
     if (id === 'bfmt') pop(b, [['Título', () => cmd('formatBlock', 'h1')], ['Cabeçalho', () => cmd('formatBlock', 'h2')], ['Subcabeçalho', () => cmd('formatBlock', 'h3')], ['Corpo', () => cmd('formatBlock', 'div')], ['<b>Negrito</b>', () => cmd('bold')], ['<i>Itálico</i>', () => cmd('italic')], ['<u>Sublinhado</u>', () => cmd('underline')], ['Marca-texto', () => cmd('hiliteColor', '#fff3a3')], ['Lista numerada', () => cmd('insertOrderedList')]]);
     if (id === 'blist') cmd('insertUnorderedList');
     if (id === 'btodo') { $('#ed').focus(); document.execCommand('insertUnorderedList'); const s = getSelection(); const u = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement).closest('ul'); if (u) u.classList.add('todos'); touch(); }
@@ -1298,8 +1309,9 @@ async function init() {
     S.notes = [{ id: uid(), seed: true, folder: f.id, pinned: true, created: t0, updated: t0, html: '<h1>Bem-vindo ao Belisco</h1><div>Escreva # antes de uma palavra para criar etiquetas, use listas de tarefas, tabelas e imagens. Digite uma conta terminada em = para resolver, por exemplo 12,5 * 4 =</div><ul class="todos"><li>Criar minha primeira nota</li><li class="done">Abrir o Belisco</li></ul><div>#bemvindo</div>' }];
     persist();
   }
-  $('#app').innerHTML = `<div id="side"></div><div id="list"><div id="sb" style="display:flex;gap:6px"><input id="q" placeholder="Buscar (Ctrl+F)" type="search"><button id="sortb" title="Ordenar">${I.sort}</button><button id="tplb" title="Nova nota a partir de um modelo">${I.list}</button><button id="new" title="Nova nota (Ctrl+N)">${I.new}</button></div><div id="notes"></div></div><div id="main"></div>`;
+  $('#app').innerHTML = `<div id="side"></div><div id="list"><div id="sb" style="display:flex;gap:6px"><button id="bside" class="back" title="Pastas">${I.back}</button><input id="q" placeholder="Buscar (Ctrl+F)" type="search"><button id="sortb" title="Ordenar">${I.sort}</button><button id="tplb" title="Nova nota a partir de um modelo">${I.list}</button><button id="new" title="Nova nota (Ctrl+N)">${I.new}</button></div><div id="notes"></div></div><div id="main"></div>`;
   bind(); V.note = (visible().sort((a, b) => b.updated - a.updated)[0] || {}).id || null; refresh();
+  $('#bside').onclick = goBack; if (matchMedia('(pointer:coarse)').matches) $('#q').placeholder = 'Buscar';
   Sync.start(); Shared.start(); Shared.fromDrive();
   drainInbox(); if (bus) bus.onmessage = () => drainInbox(); addEventListener('focus', drainInbox); document.addEventListener('visibilitychange', () => { if (!document.hidden) drainInbox(); });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });

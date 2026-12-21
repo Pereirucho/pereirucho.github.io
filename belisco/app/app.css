@@ -62,8 +62,8 @@ dialog h3{margin:0 0 10px}
 .btnr{background:var(--sel);color:var(--on);border-radius:8px;padding:7px 14px}
 .btnr:hover{background:var(--sel);filter:brightness(.92)}
 .back{display:none}
-@media (max-width:900px){#app{grid-template-columns:200px 1fr}#main{display:none}#app.ed #list{display:none}#app.ed #main{display:flex}#app.ed #side{display:none}#app.ed{grid-template-columns:1fr}.back{display:inline-flex}}
-@media (max-width:600px){#app{grid-template-columns:1fr}#list{display:none}#app.lst #side{display:none}#app.lst #list{display:flex}#app.ed #list{display:none}}
+@media (max-width:900px){#app{grid-template-columns:200px minmax(0,1fr)}#main{display:none}#app.ed #list{display:none}#app.ed #main{display:flex}#app.ed #side{display:none}#app.ed{grid-template-columns:minmax(0,1fr)}.back{display:inline-flex}}
+@media (max-width:600px){#app{grid-template-columns:minmax(0,1fr)}#list{display:none}#app.lst #side{display:none}#app.lst #list{display:flex}#app.ed #list{display:none}}
 .grp svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2;vertical-align:-2px}
 
 .att{margin:8px 0;padding:8px 10px;border:1px solid var(--bd);border-radius:10px;background:var(--bg2);user-select:none}
@@ -116,3 +116,6 @@ body.quick #app{display:block}
 .lkpi{background:var(--sel);color:var(--on);border-radius:8px;padding:5px 10px}
 .lkpt{color:var(--r)}
 .lkpb{border:1px solid var(--sel);color:var(--r);border-radius:8px;padding:4px 10px}
+#q{flex:1;min-width:0}#list,#main,#side{min-width:0}#sb>button{flex:none}
+@media (min-width:601px){#bside{display:none!important}}
+body{box-sizing:border-box;padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0)}
