@@ -300,19 +300,114 @@
     if (isPdf(file)) return readPdf(file, onp);
     const img = await loadImg(file); const [text, q] = await Promise.all([ocr(forOcr(img), onp), readQr(img).catch(() => '')]); return { img, text, qr: q };
   }
+  /* ---------- Conectar IA (opcional): a IA le a foto ou o PDF do comprovante. Sem IA, vale a leitura no aparelho. ---------- */
+  const AIK = 'pro-ai';
+  const aiCfg = async () => { try { const c = await kvGet(AIK); return c && c.key ? c : null; } catch (e) { return null; } };
+  const PROMPT = `Você lê comprovantes de despesa (cupom fiscal, NFC-e, SAT, recibo de táxi, recibo de app de transporte, nota de hotel, fatura) para uma prestação de contas.
+Responda SÓ com um objeto JSON, sem texto em volta, com estes campos:
+{"est": nome do estabelecimento (nome fantasia; se houver razão social diferente, "Fantasia (Razão Social)"); para apps use o nome do app (Uber, 99...),
+ "cnpj": CNPJ do emitente no formato 00.000.000/0000-00 ou "",
+ "date": data da compra no formato AAAA-MM-DD ou "",
+ "val": valor total pago, número com ponto decimal (ex.: 66.6),
+ "cur": moeda em código ISO (BRL, USD, EUR...),
+ "pay": um de "Crédito","Débito","Dinheiro","Pix","Outro" ou "",
+ "cat": um de ${JSON.stringify(CATS)},
+ "key": chave de acesso de 44 dígitos (só números) ou ""}
+Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo não aparecer, deixe "" (ou 0 no valor). Não invente.`;
+  const b64of = async blob => { const u = await blobUrl(blob); return u.slice(u.indexOf(',') + 1); };
+  async function aiGemini(c, mime, data) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(c.model)}:generateContent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': c.key },
+      body: JSON.stringify({ contents: [{ parts: [{ inline_data: { mime_type: mime, data } }, { text: PROMPT }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }) });
+    if (!r.ok) throw new Error(aiErr(r.status));
+    const j = await r.json(); return ((((j.candidates || [])[0] || {}).content || {}).parts || []).map(x => x.text || '').join('');
+  }
+  async function aiClaude(c, mime, data) {
+    const src = { type: 'base64', media_type: mime, data }, block = mime === 'application/pdf' ? { type: 'document', source: src } : { type: 'image', source: src };
+    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': c.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: JSON.stringify({ model: c.model, max_tokens: 600, temperature: 0, messages: [{ role: 'user', content: [block, { type: 'text', text: PROMPT }] }] }) });
+    if (!r.ok) throw new Error(aiErr(r.status));
+    const j = await r.json(); return (j.content || []).map(x => x.text || '').join('');
+  }
+  const aiErr = st => st === 400 ? 'A IA recusou o pedido (chave ou arquivo inválido).' : st === 401 || st === 403 ? 'Chave da IA inválida ou sem permissão.' : st === 404 ? 'Modelo da IA não encontrado: toque em Testar de novo.' : st === 429 ? 'Limite de uso da IA atingido. Tente mais tarde.' : 'A IA respondeu com erro ' + st + '.';
+  function aiJson(t) {
+    const m = String(t || '').match(/\{[\s\S]*\}/); if (!m) throw new Error('A IA não devolveu os dados.');
+    const o = JSON.parse(m[0]), r = { est: String(o.est || '').slice(0, 70), cnpj: '', date: '', val: num(String(o.val ?? '').replace('.', ',')) || 0, cur: '', pay: '', cat: 'Outros', key: '' };
+    const cd = String(o.cnpj || '').replace(/\D/g, ''); if (cd.length === 14) r.cnpj = fmtCnpj(cd);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(o.date || '')) r.date = o.date;
+    if (typeof o.val === 'number') r.val = Math.round(o.val * 100) / 100;
+    if (CURS.includes(String(o.cur || '').toUpperCase())) r.cur = String(o.cur).toUpperCase();
+    if (PAYS.includes(o.pay)) r.pay = o.pay; if (CATS.includes(o.cat)) r.cat = o.cat;
+    const k = String(o.key || '').replace(/\D/g, ''); if (keyOk(k)) r.key = k;
+    return r;
+  }
+  async function aiRead(c, file, img) {
+    let mime, data;
+    if (isPdf(file)) { mime = 'application/pdf'; data = await b64of(file); }
+    else { mime = 'image/jpeg'; data = await b64of(await toJpeg(img, 1800, 0.85)); }
+    const t = await (c.prov === 'claude' ? aiClaude(c, mime, data) : aiGemini(c, mime, data));
+    return aiJson(t);
+  }
+  // escolhe o melhor modelo "Flash" gratuito disponivel na conta (os nomes mudam com o tempo)
+  async function geminiPick(key) {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key } });
+    if (!r.ok) throw new Error(aiErr(r.status));
+    const ms = ((await r.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, ''))
+      .filter(n => /^gemini-[\d.]+-flash/.test(n) && !/tts|live|image|audio|exp|preview|thinking|embed/.test(n));
+    const ver = n => parseFloat((n.match(/gemini-([\d.]+)/) || [])[1] || 0);
+    ms.sort((a, b) => (/lite/.test(a) - /lite/.test(b)) || ver(b) - ver(a));
+    if (!ms.length) throw new Error('Nenhum modelo Gemini Flash disponível nesta chave.');
+    return ms[0];
+  }
+  async function aiDlg() {
+    const c = (await kvGet(AIK).catch(() => null)) || {}, old = await kvGet('ai').catch(() => null);
+    const d = askDlg(`<h3>Conectar IA</h3><p class="pinfo">Opcional. Com uma IA conectada, a foto ou o PDF do comprovante é enviado à empresa da IA, que lê os dados com mais precisão (recibo amassado, borrado, impresso na vertical). Você sempre confere antes de lançar. Sem IA, a leitura é feita só no aparelho.</p>
+      <div class="cards"><button class="card ${c.prov !== 'claude' ? 'act' : ''}" data-p="gemini"><b>Google Gemini (grátis)</b><small>Entre em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> com sua conta Google e toque em “Criar chave de API”. Sem cartão. No plano grátis, o Google pode usar o conteúdo enviado para melhorar os produtos dele.</small></button>
+      <button class="card ${c.prov === 'claude' ? 'act' : ''}" data-p="claude"><b>Claude, da Anthropic (pago, centavos por recibo)</b><small>Chave em <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. ${old && old.key ? 'Você já tem uma chave configurada no resumo de reuniões: ela é usada se deixar o campo vazio.' : ''}</small></button></div>
+      <label class="pform"><span>Chave de API</span><input id="xk" type="password" autocomplete="off" value="${esc(c.key || '')}" placeholder="cole a chave aqui"></label>
+      <p id="xst" class="pinfo">${c.key ? 'Conectada' + (c.model ? ' (' + esc(c.model) + ')' : '') + '.' : 'Não conectada.'}</p>
+      <button class="btnr" id="xt">Testar e salvar</button> ${c.key ? '<button id="xoff" style="color:var(--err)">Desconectar</button> ' : ''}<button data-no>Fechar</button>`, () => { });
+    d.querySelectorAll('a[target=_blank]').forEach(a => a.onclick = e => { const T = window.__TAURI__ && window.__TAURI__.core; if (T) { e.preventDefault(); T.invoke('open_url', { url: a.href }).catch(() => { }); } });
+    let prov = c.prov === 'claude' ? 'claude' : 'gemini';
+    d.querySelectorAll('[data-p]').forEach(b => b.onclick = e => { if (e.target.closest('a')) return; prov = b.dataset.p; d.querySelectorAll('[data-p]').forEach(x => x.classList.toggle('act', x === b)); });
+    const st = d.querySelector('#xst');
+    d.querySelector('#xt').onclick = async () => {
+      let key = d.querySelector('#xk').value.trim(); if (!key && prov === 'claude' && old && old.key) key = old.key;
+      if (!key) { st.textContent = 'Cole a chave primeiro.'; return; }
+      st.textContent = 'Testando…';
+      try {
+        let model;
+        if (prov === 'gemini') { model = await geminiPick(key); const t = await aiGemini({ key, model }, 'text/plain', btoa('ok')).catch(e => { throw e; }); if (t == null) throw new Error('sem resposta'); }
+        else { model = 'claude-haiku-5-5'; const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify({ model, max_tokens: 5, messages: [{ role: 'user', content: 'ok' }] }) }); if (!r.ok) throw new Error(aiErr(r.status)); }
+        await kvSet(AIK, { prov, key, model }); st.textContent = '✓ Funcionou. IA conectada (' + model + '). Os próximos comprovantes serão lidos por ela.'; refreshBar();
+      } catch (e) { st.textContent = '✗ ' + (e.message || 'Não funcionou.'); }
+    };
+    const off = d.querySelector('#xoff'); if (off) off.onclick = async () => { await kvSet(AIK, null); d.close(); refreshBar(); say('IA desconectada. A leitura volta a ser feita só no aparelho.'); };
+  }
+  async function refreshBar() { const b = $('#pia'); if (b) { const c = await aiCfg(); b.textContent = c ? '✦ IA ligada' : 'Conectar IA'; b.classList.toggle('iaon', !!c); } }
+
   const W_ = el => el.naturalWidth ? el : Object.assign(el, { naturalWidth: el.width, naturalHeight: el.height });
   async function addReceipt(n, file) {
     const tr = n.trip; let info = '', img = null, r = {};
     const wait = askDlg(`<h3>Lendo o comprovante…</h3><p id="pst">Preparando</p><p class="pinfo">Na primeira vez o leitor é baixado (alguns MB). Depois funciona sem internet.</p>`, () => { });
     const st = wait.querySelector('#pst');
-    try { const o = await readReceipt(file, p => { st.textContent = 'Lendo… ' + p + '%'; }); img = W_(o.img); r = parse(o.text); r.raw = o.text; const q = parseQr(o.qr); if (q) { r.key = q.key; if (q.cnpj) r.cnpj = q.cnpj; if (q.val) r.val = q.val; if (q.date) r.date = q.date; r.qr = 1; } window.BeliscoPro.lastText = o.text; if (!r.val) info = 'Não consegui ler o valor: confira e preencha.'; else if (r.qr) info = '✓ Chave de acesso e CNPJ lidos pelo QR Code. '; }
-    catch (e) { info = (e && e.message || 'Não consegui ler o comprovante.') + ' Preencha os dados.'; if (!isPdf(file)) { try { img = await loadImg(file); } catch (e2) { } } }
+    const ac = await aiCfg();
+    if (ac) {
+      try {
+        st.textContent = 'Lendo com a IA…';
+        if (!isPdf(file)) img = await loadImg(file); else { try { const o = await readPdf(file); img = W_(o.img); } catch (e) { } }
+        const [rr, q] = await Promise.all([aiRead(ac, file, img), img && !isPdf(file) ? readQr(img).catch(() => '') : '']);
+        r = rr; const qq = parseQr(q); if (qq) { r.key = qq.key; if (qq.cnpj) r.cnpj = qq.cnpj; if (qq.val) r.val = qq.val; if (qq.date) r.date = qq.date; }
+        info = '✦ Lido pela IA. ' + (r.val ? '' : 'Não achei o valor: confira. ');
+      } catch (e) { info = 'A IA não conseguiu ler (' + (e.message || 'erro') + '). Usei a leitura do aparelho. '; r = {}; }
+    }
+    if (!ac || !r.val && !r.est) try { const o = await readReceipt(file, p => { st.textContent = 'Lendo… ' + p + '%'; }); img = W_(o.img); r = parse(o.text); r.raw = o.text; const q = parseQr(o.qr); if (q) { r.key = q.key; if (q.cnpj) r.cnpj = q.cnpj; if (q.val) r.val = q.val; if (q.date) r.date = q.date; r.qr = 1; } window.BeliscoPro.lastText = o.text; if (!r.val) info += 'Não consegui ler o valor: confira e preencha.'; else if (r.qr) info += '✓ Chave de acesso e CNPJ lidos pelo QR Code. '; }
+    catch (e) { info += (e && e.message || 'Não consegui ler o comprovante.') + ' Preencha os dados.'; if (!isPdf(file)) { try { img = await loadImg(file); } catch (e2) { } } }
     wait.close();
     if (r.date && tr.from) { const dd = (a, b) => (Date.parse(a) - Date.parse(b)) / 864e5; if (dd(r.date, tr.from) < -7 || dd(r.date, tr.to || tr.from) > 7) info = `A data lida (${fmtD(r.date)}) está fora do período da viagem: confira. ` + info; }
     const dup = tr.items.find(x => (r.key && x.key === r.key) || (r.val && x.val === r.val && x.date === r.date && ((r.cnpj && x.cnpj === r.cnpj) || (!r.cnpj && r.est && x.est === r.est))));
     if (dup) info = '⚠ Parece que este comprovante já foi lançado nesta viagem (mesma data, valor e estabelecimento). ' + info;
     const thumb = img ? URL.createObjectURL(await toJpeg(img, 360, 0.7)) : '';
-    const it = await itemDlg(n, { ...r, cur: tr.cur || 'BRL', date: r.date || today(), thumb }, info); if (thumb) URL.revokeObjectURL(thumb);
+    const it = await itemDlg(n, { ...r, cur: r.cur || tr.cur || 'BRL', date: r.date || today(), thumb }, info); if (thumb) URL.revokeObjectURL(thumb);
     if (!it || it === 'del') return;
     it.id = uid();
     const aid = uid(); let kind = 'photo', ext = '.jpg';
@@ -494,7 +589,8 @@
     const tb = $('#tb'); if (!tb || $('#tripbar')) return;
     tb.insertAdjacentHTML('afterend', `<div id="tripbar"><button id="pcam" class="btnr">📷 Adicionar comprovante</button><input id="pfile" type="file" accept="image/*" capture="environment" hidden>
       <button id="pgal" title="Escolher foto já tirada ou recibo em PDF (Uber, 99, hotel…)">Foto ou PDF</button><input id="pfile2" type="file" accept="image/*,application/pdf,.pdf" multiple hidden>
-      <span class="grow"></span><button id="ptrip">Dados da viagem</button><button id="pcsv">Exportar</button></div>`);
+      <span class="grow"></span><button id="pia" title="Ler os comprovantes com IA (opcional)">Conectar IA</button><button id="ptrip">Dados da viagem</button><button id="pcsv">Exportar</button></div>`);
+    refreshBar();
   }
   document.addEventListener('click', e => {
     const n = getNote(V.note);
@@ -503,7 +599,7 @@
     const b = e.target.closest('#tripbar button');
     if (b) {
       if (b.id === 'pcam') $('#pfile').click(); else if (b.id === 'pgal') $('#pfile2').click();
-      else if (b.id === 'ptrip') editTrip(n); else if (b.id === 'pcsv') exportSheet(n);
+      else if (b.id === 'ptrip') editTrip(n); else if (b.id === 'pia') aiDlg(); else if (b.id === 'pcsv') exportSheet(n);
       return;
     }
     const row = e.target.closest('#ed .trip tr[data-item]'); if (row) { editItem(n, row.dataset.item); return; }
@@ -518,7 +614,7 @@
   function addNewButton() { const sb = $('#sb'); if (sb && !$('#pnew')) $('#new').insertAdjacentHTML('beforebegin', '<button id="pnew" title="Nova viagem (Belisco Pro)">✈</button>'); }
   addNewButton();
   const st = document.createElement('style');
-  st.textContent = `#tripbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--bd)}#tripbar button{padding:6px 10px;border-radius:8px}
+  st.textContent = `#tripbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--bd)}#tripbar button{padding:6px 10px;border-radius:8px}#tripbar #pia.iaon{color:var(--ac,#D7263D);font-weight:600}
   .trip{margin:6px 0 14px;user-select:none;overflow-x:auto}@media(max-width:600px){.tript th:nth-child(4),.tript td:nth-child(4),.tript th:nth-child(5),.tript td:nth-child(5),.tript th:first-child,.tript td:first-child{display:none}.tript{font-size:12px}#tripbar button{padding:5px 8px}}.trip-h{font-size:12px;color:var(--tx2);margin-bottom:6px}.tript{width:100%;border-collapse:collapse;font-size:13px}
   .tript th,.tript td{border-bottom:1px solid var(--bd);padding:6px 6px;text-align:left;vertical-align:top}.tript th{font-size:11px;color:var(--tx2);font-weight:600}
   .tript .num{text-align:right;white-space:nowrap}.tript tr[data-item]{cursor:pointer}.tript tr[data-item]:hover td{background:var(--bg2)}.trip-tot{text-align:right;margin-top:6px;font-size:14px}.trip-tot b{margin-left:8px}
@@ -528,6 +624,6 @@
   .prow{display:flex;gap:8px}.prow label{flex:1;min-width:0}.pinfo{font-size:13px;color:var(--tx2)}.praw{font-size:12px;margin:6px 0}.praw pre{white-space:pre-wrap;max-height:180px;overflow:auto;background:var(--bg2);padding:6px;border-radius:6px;font-size:11px;user-select:text}.pthumb{max-height:160px;max-width:100%;border-radius:6px;display:block;margin:4px auto}`;
   document.head.appendChild(st);
 
-  window.BeliscoPro = { pdfReport, scanQrLive, readQr, parseQr, readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
+  window.BeliscoPro = { aiJson, aiDlg, pdfReport, scanQrLive, readQr, parseQr, readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
   if (V.note) refresh();
 })();
