@@ -24,6 +24,14 @@
     const dv = n => { let s = 0, w = n - 7; for (let i = 0; i < n; i++) { s += +d[i] * w--; if (w < 2) w = 9; } const r = s % 11; return r < 2 ? 0 : 11 - r; };
     return dv(12) === +d[12] && dv(13) === +d[13];
   };
+  // OCR troca digitos parecidos (8/9/0/6/3/5/1/7): tenta trocar UM digito ate os verificadores baterem; so aceita se houver uma unica saida
+  const LOOK = { 0: '869', 1: '74', 2: '7', 3: '885', 4: '1', 5: '63', 6: '508', 7: '12', 8: '0963', 9: '804' };
+  function repair(d, ok) {
+    if (ok(d)) return d; const sol = new Set();
+    for (let i = 0; i < d.length; i++) for (const c of LOOK[d[i]] || '') { const x = d.slice(0, i) + c + d.slice(i + 1); if (ok(x)) sol.add(x); }
+    return sol.size === 1 ? [...sol][0] : '';
+  }
+  const keyOk = k => { if (!/^\d{44}$/.test(k)) return false; let s = 0, w = 2; for (let i = 42; i >= 0; i--) { s += +k[i] * w; w = w === 9 ? 2 : w + 1; } const r = s % 11, dv = r < 2 ? 0 : 11 - r; return dv === +k[43]; };
   const fmtCnpj = d => `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
   const fixDig = x => x.replace(/[OoQD]/g, '0').replace(/[Il|!]/g, '1').replace(/[Ss]/g, '5').replace(/B/g, '8').replace(/Z/g, '2').replace(/G/g, '6');
   function findCnpj(t, L) {
@@ -34,21 +42,22 @@
     for (const c of cands) {
       const d = fixDig(c).replace(/\D/g, '');
       for (let i = 0; i + 14 <= d.length; i++) { const x = d.slice(i, i + 14); if (cnpjOk(x)) return fmtCnpj(x); }
-      if (!loose && d.length === 14) loose = fmtCnpj(d);
+      if (!loose && d.length === 14) { const f = repair(d, cnpjOk); loose = fmtCnpj(f || d); }
     }
     return loose; // 14 digitos sem validar: melhor mostrar para a pessoa conferir do que deixar vazio
   }
   /* Nome: prefere a razao social (LTDA, ME, S/A...) ou a linha logo acima do CNPJ; ignora cabecalhos da nota e enderecos */
-  const JUNK = /CNPJ|CPF|\bIE\b|I\.E\.|INSCRI|DOCUMENTO|NFC|NF-?E|AUXILIAR|CUPOM|EXTRATO|DANFE|CONSUMIDOR|ELETR[OÔ]NICA|FISCAL|SAT\b|^RUA\b|^R\.|^AV\b|^AV\.|AVENIDA|ALAMEDA|RODOVIA|ROD\.|BAIRRO|CEP|TEL\b|FONE|WWW|HTTP|@|SEJA BEM|OBRIGAD|VOLTE SEMPRE|CONSULTE|EMISS/i;
+  const JUNK = /RECIBO|OBRIGADO POR|ESPERAMOS|COMPROVANTE|VIA DO|VIA CLIENTE|VIA ESTABELEC|CNPJ|CPF|\bIE\b|I\.E\.|INSCRI|DOCUMENTO|NFC|NF-?E|AUXILIAR|CUPOM|EXTRATO|DANFE|CONSUMIDOR|ELETR[OÔ]NICA|FISCAL|SAT\b|^RUA\b|^R\.|^AV\b|^AV\.|AVENIDA|ALAMEDA|RODOVIA|ROD\.|BAIRRO|\bCEP\b|\bTEL\b|FONE|TRAJETO|^\W*VALOR\b|VALIDADE|RESPONSABILIZ|MASTERCARD|\bVISA\b|MAESTRO|\bELO\b|\bVEND\b|A PAGAR|^\W*TOTAL\b|^\W*(D[ÉE]BITO|CR[ÉE]DITO|PIX|DINHEIRO)\W*$|WWW|HTTP|@|SEJA BEM|OBRIGAD|VOLTE SEMPRE|CONSULTE|EMISS/i;
   const letters = l => (l.match(/[A-Za-zÀ-ú]/g) || []).length;
-  const clean = l => l.replace(/[^\p{L}\p{N}&.,'\-\/ ]/gu, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 60);
+  const clean = l => l.replace(/\bS\s*[\/.]?\s*[AÀÁ](?=[\s.]|$)/g, 'S A').replace(/[^\p{L}\p{N}&.,'\-\/ ]/gu, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 60);
   function findName(L) {
-    const top = L.slice(0, 12), ok = l => !JUNK.test(l) && letters(l) >= 4 && letters(l) / l.replace(/\s/g, '').length > 0.6;
-    const corp = top.find(l => ok(l) && /\b(LTDA|EIRELI|S\.?\/?A\.?|ME|EPP|MEI|COM[EÉ]RCIO|IND[UÚ]STRIA|RESTAURANTE|LANCHONETE|PADARIA|SUPERMERCADO|MERCADO|POSTO|HOTEL|POUSADA|FARM[AÁ]CIA|DROGARIA|AUTO ?POSTO)\b/i.test(l));
-    if (corp) return clean(corp);
+    const top = L.slice(0, 12), ok = l0 => { const l = l0.replace(/\bS\s*[\/.]?\s*[AÀÁ](?=[\s.]|$)/g, 'SA'); if (JUNK.test(l) || letters(l) < 4 || letters(l) / l.replace(/\s/g, '').length <= 0.6) return false; const w = l.split(/\s+/).filter(x => /\p{L}/u.test(x)), sh = w.filter(x => x.replace(/[^\p{L}]/gu, '').length <= 2).length; return w.some(x => x.replace(/[^\p{L}]/gu, '').length >= 4) && sh / w.length < 0.5; };
+    const corp = top.find(l => ok(l) && /\bS\s*[\/.]?\s*[AÀÁ](?=[\s.]|$)/.test(l) || ok(l) && /\b(LTDA|EIRELI|S\.?\/?\s?A\.?|ME|EPP|MEI|COM[EÉ]RCIO|IND[UÚ]STRIA|RESTAURANTE|LANCHONETE|PADARIA|SUPERMERCADO|MERCADO|POSTO|HOTEL|POUSADA|FARM[AÁ]CIA|DROGARIA|AUTO ?POSTO)\b/i.test(l));
+    const first = top.find(ok);
+    if (corp) { const c = clean(corp), f = first && first !== corp && top.indexOf(first) < top.indexOf(corp) ? clean(first).replace(/^FILIAL\s+/i, '') : ''; return f ? `${f} (${c})`.slice(0, 70) : c; }
     const ci = top.findIndex(l => /CNPJ|CNP[JI1]/i.test(l));
     for (let i = ci - 1; i >= 0; i--) if (ok(top[i])) return clean(top[i]);
-    const first = top.find(ok); return first ? clean(first) : '';
+    return first ? clean(first) : '';
   }
 
   /* ---------- leitura do cupom (testavel: window.BeliscoPro.parse) ---------- */
@@ -58,13 +67,23 @@
     const r = { est: '', cnpj: '', date: '', val: 0, pay: '', cat: 'Outros', key: '' };
     r.cnpj = findCnpj(t, L);
     // data: a primeira que pareca valida (dd/mm/aaaa ou dd/mm/aa)
-    for (const m of t.matchAll(/\b(\d{2})[\/.-](\d{2})[\/.-](\d{4}|\d{2})\b/g)) {
+    for (const m of t.matchAll(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})\b/g)) {
       let [, d, mo, y] = m; d = +d; mo = +mo; y = +y; if (y < 100) y += 2000;
       if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12 && y >= 2000 && y <= 2100) { r.date = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`; break; }
     }
-    // chave de acesso da NFC-e/NF-e: 44 digitos (impressos em grupos de 4)
-    const ks = t.replace(/[^\d\n ]/g, ' ').match(/(?:\d{4}\s*){11}/);
-    if (ks) { const k = ks[0].replace(/\D/g, ''); if (k.length === 44) r.key = k; }
+    if (!r.date) { const MES = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12, feb: 2, apr: 4, may: 5, aug: 8, sep: 9, oct: 10, dec: 12 };
+      const m = t.match(/\b(\d{1,2})\s+(?:de\s+)?([a-zç]{3})[a-zç]*\.?\s+(?:de\s+)?(\d{4})\b/i); if (m && MES[m[2].toLowerCase()]) r.date = `${m[3]}-${String(MES[m[2].toLowerCase()]).padStart(2, '0')}-${String(+m[1]).padStart(2, '0')}`; }
+    // chave de acesso da NFC-e/NF-e: 44 digitos (impressos em grupos de 4); tem digito verificador e contem o CNPJ do emitente
+    const ks = fixDig(t.replace(/[^\dOoIl!|SB\n ]/g, ' ')).match(/(?:\d{4}\s*){10}\d{3,4}/);
+    if (ks) {
+      let k = ks[0].replace(/\D/g, '');
+      if (k.length === 44) {
+        const cd = r.cnpj.replace(/\D/g, '');
+        if (!keyOk(k) && cnpjOk(cd)) { const k2 = k.slice(0, 6) + cd + k.slice(20); k = keyOk(k2) ? k2 : (repair(k2, keyOk) || k); }
+        if (!keyOk(k)) k = repair(k, keyOk) || '';
+        if (k) { r.key = k; const kc = k.slice(6, 20); if (!cnpjOk(r.cnpj.replace(/\D/g, '')) && cnpjOk(kc)) r.cnpj = fmtCnpj(kc); }
+      }
+    }
     // valor: linha de total; se nao achar, o maior valor do cupom
     const MV = /\d{1,3}(?:[.\s]\d{3})*,\d{2}|\d+[.,]\d{2}/g;
     const totRe = /(VALOR\s*(TOTAL|A\s*PAGAR|PAGO)|TOTAL\s*(A\s*PAGAR|GERAL|R\$)?|VL\.?\s*TOTAL)/i;
@@ -72,16 +91,21 @@
       if (!totRe.test(L[i]) || /TRIBUT|IMPOSTO|ITENS|DESCONTO|ACR[EÉ]SCIMO|TROCO|QTD/i.test(L[i])) continue;
       const here = L[i].match(MV) || (L[i + 1] || '').match(MV); if (here) r.val = num(here[here.length - 1]);
     }
+    if (!r.val) for (const l of L) { const m = l.match(/^\W*VALOR\s*:?\s*(R\$)?\s*(\d[\d.,]*[.,]\d{2})/i); if (m) { r.val = num(m[2]); break; } }
     if (!r.val) { const all = (t.match(MV) || []).map(num).filter(v => v > 0 && v < 100000); if (all.length) r.val = Math.max(...all); }
     const P = t.toUpperCase();
-    if (/PIX/.test(P)) r.pay = 'Pix'; else if (/CR[ÉE]DITO/.test(P)) r.pay = 'Crédito'; else if (/D[ÉE]BITO/.test(P)) r.pay = 'Débito'; else if (/DINHEIRO/.test(P)) r.pay = 'Dinheiro';
+    if (/PIX/.test(P)) r.pay = 'Pix'; else if (/D[ÉE]BIT/.test(P)) r.pay = 'Débito'; else if (/CR[ÉE]DIT/.test(P)) r.pay = 'Crédito'; else if (/DINHEIRO|ESP[ÉE]CIE/.test(P)) r.pay = 'Dinheiro'; else if (/MASTERCARD|\bVISA\b|\bELO\b|AMEX|AMERICAN EXPRESS|HIPERCARD|DINERS/.test(P)) r.pay = 'Crédito';
     r.est = findName(L);
+    const APP = [[/\bUBER\b|OBRIGADO POR VIAJAR/i, 'Uber'], [/\b99\s*(APP|TECNOLOGIA|POP|TAXI)|99APP/i, '99'], [/CABIFY/i, 'Cabify'], [/IFOOD/i, 'iFood'], [/AIRBNB/i, 'Airbnb'], [/TRAJETO|COOPERATIVA DE T[AÁ]XI|\bT[AÁ]XI\b/i, 'Táxi'], [/BOOKING\.COM/i, 'Booking.com']];
+    for (const [re, nm] of APP) if (re.test(t)) { r.est = nm; break; }
+    if (!r.est && /TRAJETO|T[AÁ]XI|MOTORISTA|COOPERATIVA/i.test(t)) r.est = 'Táxi';
     const W = (r.est + ' ' + P).toUpperCase();
     if (/HOTEL|POUSADA|HOSTEL|HOSPEDAGEM|AIRBNB/.test(W)) r.cat = 'Hospedagem';
-    else if (/POSTO|COMBUST|GASOLINA|ETANOL|DIESEL/.test(W)) r.cat = 'Combustível';
+    else if (/^99 |\bUBER\b|CABIFY|T[AÁ]XI|TRAJETO|MOTORISTA|OBRIGADO POR VIAJAR/.test(W)) r.cat = 'Transporte';
+    else if (/\bAUTO ?POSTO\b|\bPOSTO\b|COMBUST[IÍ]VE|GASOLINA|ETANOL|DIESEL/.test(W)) r.cat = 'Combustível';
     else if (/ESTACIONAMENTO|PED[AÁ]GIO|PARKING/.test(W)) r.cat = 'Estacionamento e pedágio';
-    else if (/UBER|TAXI|TÁXI|\b99\b|PASSAGEM|RODOVI|A[EÉ]REO|LATAM|GOL\b|AZUL\b|METR[OÔ]|ONIBUS|ÔNIBUS/.test(W)) r.cat = 'Transporte';
-    else if (/RESTAURANTE|LANCHONETE|PADARIA|BAR\b|CAF[EÉ]|PIZZ|CHURRASC|COFFEE|ALIMENTA|REFEI[CÇ]|SUPERMERC|MERCADO|FOOD|BURGER/.test(W)) r.cat = 'Alimentação';
+    else if (/PASSAGEM|RODOVI|A[EÉ]REO|LATAM|GOL\b|AZUL\b|METR[OÔ]|ONIBUS|ÔNIBUS/.test(W)) r.cat = 'Transporte';
+    else if (/RESTAURANTE|LANCHONETE|PADARIA|BAR\b|CAF[EÉ]|PIZZ|CHURRASC|COFFEE|SBUX|STARBUCKS|LATTE|ALIMENTA|REFEI[CÇ]|SUPERMERC|MERCADO|FOOD|BURGER/.test(W)) r.cat = 'Alimentação';
     return r;
   }
 
@@ -182,25 +206,57 @@
     });
   }
 
+  /* PDF (recibos do Uber, 99, hoteis, companhias aereas): le o texto direto do arquivo, sem OCR; se for PDF escaneado, faz OCR da 1a pagina */
+  const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', PDFW = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+  let pdfP = null;
+  function pdfjs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    return pdfP || (pdfP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = PDFJS; s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFW; res(window.pdfjsLib); }; s.onerror = () => { pdfP = null; rej(new Error('Sem internet para baixar o leitor de PDF (só na primeira vez).')); }; document.head.appendChild(s); }));
+  }
+  async function readPdf(file, onp) {
+    const L = await pdfjs(); const doc = await L.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    let text = '';
+    for (let i = 1; i <= Math.min(doc.numPages, 6); i++) {
+      const c = await (await doc.getPage(i)).getTextContent();
+      for (const it of c.items) { text += it.str; text += it.hasEOL ? '\n' : (it.str && !/\s$/.test(it.str) ? ' ' : ''); }
+      text += '\n';
+    }
+    const pg = await doc.getPage(1), vp = pg.getViewport({ scale: 1 }), sc = Math.min(3, 1600 / Math.max(vp.width, vp.height));
+    const cv = document.createElement('canvas'), v2 = pg.getViewport({ scale: sc }); cv.width = Math.round(v2.width); cv.height = Math.round(v2.height);
+    const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); await pg.render({ canvasContext: x, viewport: v2 }).promise;
+    if (text.replace(/\s/g, '').length < 30) text = await ocr(cv, onp);
+    return { img: cv, text: text.replace(/[ \t]+\n/g, '\n').replace(/[ \t]{2,}/g, ' ') };
+  }
+  const isPdf = f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
+  // devolve a imagem (para miniatura/foto) e o texto lido do comprovante
+  async function readReceipt(file, onp) {
+    if (isPdf(file)) return readPdf(file, onp);
+    const img = await loadImg(file); return { img, text: await ocr(forOcr(img), onp) };
+  }
+  const W_ = el => el.naturalWidth ? el : Object.assign(el, { naturalWidth: el.width, naturalHeight: el.height });
   async function addReceipt(n, file) {
-    const tr = n.trip; let info = '', img;
-    try { img = await loadImg(file); } catch (e) { say(e.message); return; }
-    const wait = askDlg(`<h3>Lendo o comprovante…</h3><p id="pst">Preparando a imagem</p><p class="pinfo">Na primeira vez o leitor é baixado (alguns MB). Depois funciona sem internet.</p>`, () => { });
-    const st = wait.querySelector('#pst'); let r = {};
-    try { const txt = await ocr(forOcr(img), p => { st.textContent = 'Lendo… ' + p + '%'; }); r = parse(txt); r.raw = txt; window.BeliscoPro.lastText = txt; if (!r.val) info = 'Não consegui ler o valor: confira e preencha.'; }
-    catch (e) { info = (e && e.message || 'Não consegui ler o comprovante.') + ' Preencha os dados.'; }
+    const tr = n.trip; let info = '', img = null, r = {};
+    const wait = askDlg(`<h3>Lendo o comprovante…</h3><p id="pst">Preparando</p><p class="pinfo">Na primeira vez o leitor é baixado (alguns MB). Depois funciona sem internet.</p>`, () => { });
+    const st = wait.querySelector('#pst');
+    try { const o = await readReceipt(file, p => { st.textContent = 'Lendo… ' + p + '%'; }); img = W_(o.img); r = parse(o.text); r.raw = o.text; window.BeliscoPro.lastText = o.text; if (!r.val) info = 'Não consegui ler o valor: confira e preencha.'; }
+    catch (e) { info = (e && e.message || 'Não consegui ler o comprovante.') + ' Preencha os dados.'; if (!isPdf(file)) { try { img = await loadImg(file); } catch (e2) { } } }
     wait.close();
+    if (r.date && tr.from) { const dd = (a, b) => (Date.parse(a) - Date.parse(b)) / 864e5; if (dd(r.date, tr.from) < -7 || dd(r.date, tr.to || tr.from) > 7) info = `A data lida (${fmtD(r.date)}) está fora do período da viagem: confira. ` + info; }
     const dup = tr.items.find(x => (r.key && x.key === r.key) || (r.val && x.val === r.val && x.date === r.date && ((r.cnpj && x.cnpj === r.cnpj) || (!r.cnpj && r.est && x.est === r.est))));
     if (dup) info = '⚠ Parece que este comprovante já foi lançado nesta viagem (mesma data, valor e estabelecimento). ' + info;
-    const thumbBlob = await toJpeg(img, 360, 0.7), thumb = URL.createObjectURL(thumbBlob);
-    const it = await itemDlg(n, { ...r, cur: tr.cur || 'BRL', date: r.date || today(), thumb }, info); URL.revokeObjectURL(thumb);
+    const thumb = img ? URL.createObjectURL(await toJpeg(img, 360, 0.7)) : '';
+    const it = await itemDlg(n, { ...r, cur: tr.cur || 'BRL', date: r.date || today(), thumb }, info); if (thumb) URL.revokeObjectURL(thumb);
     if (!it || it === 'del') return;
     it.id = uid();
-    const photo = await toJpeg(img, 1600, 0.72); const aid = uid(); await putAtt(aid, photo, n.id); it.att = aid;
+    const aid = uid(); let kind = 'photo', ext = '.jpg';
+    if (isPdf(file)) { await putAtt(aid, file, n.id); kind = 'file'; ext = '.pdf'; }
+    else if (img) await putAtt(aid, await toJpeg(img, 1600, 0.72), n.id);
+    else await putAtt(aid, file, n.id);
+    it.att = aid;
     tr.items.push(it); tr.items.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
     redraw(n);
     const rec = $('#ed .trip-rec');
-    if (rec) { const nm = `Comprovante ${fmtD(it.date)} ${it.est || ''}`.trim() + '.jpg'; rec.insertAdjacentHTML('beforeend', `<div class="att" contenteditable="false" data-att="${aid}" data-kind="photo" data-name="${esc(nm)}" data-item="${it.id}"></div>`); await hydrate(); touch(); }
+    if (rec) { const nm = `Comprovante ${fmtD(it.date)} ${it.est || ''}`.trim().replace(/[\/\\:*?"<>|]/g, '-') + ext; rec.insertAdjacentHTML('beforeend', `<div class="att" contenteditable="false" data-att="${aid}" data-kind="${kind}" data-name="${esc(nm)}" data-item="${it.id}"></div>`); await hydrate(); touch(); }
   }
   async function editItem(n, id) {
     const tr = n.trip, it = tr.items.find(x => x.id === id); if (!it) return;
@@ -292,7 +348,7 @@
     if (!tripOf(n) || !$('#ed')) return;
     const tb = $('#tb'); if (!tb || $('#tripbar')) return;
     tb.insertAdjacentHTML('afterend', `<div id="tripbar"><button id="pcam" class="btnr">📷 Adicionar comprovante</button><input id="pfile" type="file" accept="image/*" capture="environment" hidden>
-      <button id="pgal" title="Escolher foto já tirada">Da galeria</button><input id="pfile2" type="file" accept="image/*" multiple hidden>
+      <button id="pgal" title="Escolher foto já tirada ou recibo em PDF (Uber, 99, hotel…)">Foto ou PDF</button><input id="pfile2" type="file" accept="image/*,application/pdf,.pdf" multiple hidden>
       <span class="grow"></span><button id="ptrip">Dados da viagem</button><button id="pcsv">Planilha</button></div>`);
   }
   document.addEventListener('click', e => {
@@ -327,6 +383,6 @@
   .prow{display:flex;gap:8px}.prow label{flex:1;min-width:0}.pinfo{font-size:13px;color:var(--tx2)}.praw{font-size:12px;margin:6px 0}.praw pre{white-space:pre-wrap;max-height:180px;overflow:auto;background:var(--bg2);padding:6px;border-radius:6px;font-size:11px;user-select:text}.pthumb{max-height:160px;max-width:100%;border-radius:6px;display:block;margin:4px auto}`;
   document.head.appendChild(st);
 
-  window.BeliscoPro = { onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
+  window.BeliscoPro = { readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
   if (V.note) refresh();
 })();
