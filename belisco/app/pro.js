@@ -302,7 +302,7 @@
   }
   /* ---------- Conectar IA (opcional): a IA le a foto ou o PDF do comprovante. Sem IA, vale a leitura no aparelho. ---------- */
   const AIK = 'pro-ai';
-  const aiCfg = async () => { try { const c = await kvGet(AIK); return c && c.key ? c : null; } catch (e) { return null; } };
+  const aiCfg = async () => { try { const c = await kvGet(AIK); return c && c.key && c.consent && c.consent.prov === c.prov && c.consent.v === TERMO_V ? c : null; } catch (e) { return null; } };
   const PROMPT = `Você lê comprovantes de despesa (cupom fiscal, NFC-e, SAT, recibo de táxi, recibo de app de transporte, nota de hotel, fatura) para uma prestação de contas.
 Responda SÓ com um objeto JSON, sem texto em volta, com estes campos:
 {"est": nome do estabelecimento (nome fantasia; se houver razão social diferente, "Fantasia (Razão Social)"); para apps use o nome do app (Uber, 99...),
@@ -358,13 +358,33 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
     if (!ms.length) throw new Error('Nenhum modelo Gemini Flash disponível nesta chave.');
     return ms[0];
   }
+  // termo de ciencia: a pessoa precisa aceitar antes de conectar (registra data, versao do texto e provedor)
+  const TERMO_V = 1;
+  function aiConsent(prov) {
+    return new Promise(res => {
+      let ok = false; const g = prov !== 'claude', nome = g ? 'Google (Gemini)' : 'Anthropic (Claude)', ao = g ? 'ao' : 'à', pelo = g ? 'pelo' : 'pela';
+      const d = askDlg(`<h3>Antes de conectar a IA</h3><div class="pinfo" style="font-size:14px;color:var(--tx)">
+        <p>Ao conectar, <b>a foto ou o PDF de cada comprovante que você adicionar será enviado ${ao} ${nome}</b> para que a IA leia os dados. O envio sai do seu aparelho direto para essa empresa, usando a sua chave e a sua conta nela.</p>
+        <ul style="padding-left:18px;margin:8px 0">
+          <li>Comprovantes podem conter dados pessoais ou sigilosos: nome, CPF, final do cartão, endereço, itens comprados.</li>
+          ${g ? '<li><b>No plano grátis do Gemini, o Google informa que pode usar o conteúdo enviado para melhorar os produtos dele e que pessoas podem revisá-lo.</b> Não envie comprovantes que você ou a sua empresa não queiram compartilhar.</li>' : '<li>O uso é cobrado na sua conta da Anthropic e segue os termos dessa conta.</li>'}
+          <li>O tratamento desses dados ${pelo} ${nome} segue os termos e a política de privacidade da empresa, não os do Belisco. O Belisco não recebe nem guarda cópia do que é enviado.</li>
+          <li>A IA pode errar: confira os dados de cada comprovante antes de lançar. A responsabilidade pela prestação de contas é sua.</li>
+          <li>Você pode desconectar a qualquer momento em "Conectar IA" › Desconectar.</li></ul>
+        <label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px"><input type="checkbox" id="cok" style="margin-top:3px"> <span>Li e entendi que os comprovantes serão enviados ${ao} ${nome}.</span></label></div>
+        <button class="btnr" data-ok id="cgo" disabled>Entendi e quero prosseguir</button> <button data-no>Cancelar</button>`, () => { ok = true; });
+      d.querySelector('#cok').onchange = e => { d.querySelector('#cgo').disabled = !e.target.checked; };
+      d.addEventListener('close', () => res(ok ? { at: new Date().toISOString(), v: TERMO_V, prov } : null));
+    });
+  }
+
   async function aiDlg() {
     const c = (await kvGet(AIK).catch(() => null)) || {}, old = await kvGet('ai').catch(() => null);
     const d = askDlg(`<h3>Conectar IA</h3><p class="pinfo">Opcional. Com uma IA conectada, a foto ou o PDF do comprovante é enviado à empresa da IA, que lê os dados com mais precisão (recibo amassado, borrado, impresso na vertical). Você sempre confere antes de lançar. Sem IA, a leitura é feita só no aparelho.</p>
-      <div class="cards"><button class="card ${c.prov !== 'claude' ? 'act' : ''}" data-p="gemini"><b>Google Gemini (grátis)</b><small>Entre em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> com sua conta Google e toque em “Criar chave de API”. Sem cartão. No plano grátis, o Google pode usar o conteúdo enviado para melhorar os produtos dele.</small></button>
+      <div class="cards"><button class="card ${c.prov !== 'claude' ? 'act' : ''}" data-p="gemini"><b>Google Gemini (grátis)</b><small>Entre em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> com sua conta Google e toque em “Criar chave de API”. Sem cartão.</small></button>
       <button class="card ${c.prov === 'claude' ? 'act' : ''}" data-p="claude"><b>Claude, da Anthropic (pago, centavos por recibo)</b><small>Chave em <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. ${old && old.key ? 'Você já tem uma chave configurada no resumo de reuniões: ela é usada se deixar o campo vazio.' : ''}</small></button></div>
       <label class="pform"><span>Chave de API</span><input id="xk" type="password" autocomplete="off" value="${esc(c.key || '')}" placeholder="cole a chave aqui"></label>
-      <p id="xst" class="pinfo">${c.key ? 'Conectada' + (c.model ? ' (' + esc(c.model) + ')' : '') + '.' : 'Não conectada.'}</p>
+      <p id="xst" class="pinfo">${c.key && !c.consent ? 'Aceite o aviso de privacidade tocando em “Testar e salvar”.' : c.key ? 'Conectada' + (c.model ? ' (' + esc(c.model) + ')' : '') + '.' : 'Não conectada.'}</p>
       <button class="btnr" id="xt">Testar e salvar</button> ${c.key ? '<button id="xoff" style="color:var(--err)">Desconectar</button> ' : ''}<button data-no>Fechar</button>`, () => { });
     d.querySelectorAll('a[target=_blank]').forEach(a => a.onclick = e => { const T = window.__TAURI__ && window.__TAURI__.core; if (T) { e.preventDefault(); T.invoke('open_url', { url: a.href }).catch(() => { }); } });
     let prov = c.prov === 'claude' ? 'claude' : 'gemini';
@@ -373,12 +393,14 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
     d.querySelector('#xt').onclick = async () => {
       let key = d.querySelector('#xk').value.trim(); if (!key && prov === 'claude' && old && old.key) key = old.key;
       if (!key) { st.textContent = 'Cole a chave primeiro.'; return; }
+      let consent = c.consent && c.consent.prov === prov && c.consent.v === TERMO_V ? c.consent : null;
+      if (!consent) { consent = await aiConsent(prov); if (!consent) { st.textContent = 'Conexão cancelada: é preciso aceitar o aviso para usar a IA.'; return; } }
       st.textContent = 'Testando…';
       try {
         let model;
         if (prov === 'gemini') { model = await geminiPick(key); const t = await aiGemini({ key, model }, 'text/plain', btoa('ok')).catch(e => { throw e; }); if (t == null) throw new Error('sem resposta'); }
         else { model = 'claude-haiku-5-5'; const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify({ model, max_tokens: 5, messages: [{ role: 'user', content: 'ok' }] }) }); if (!r.ok) throw new Error(aiErr(r.status)); }
-        await kvSet(AIK, { prov, key, model }); st.textContent = '✓ Funcionou. IA conectada (' + model + '). Os próximos comprovantes serão lidos por ela.'; refreshBar();
+        await kvSet(AIK, { prov, key, model, consent }); st.textContent = '✓ Funcionou. IA conectada (' + model + '). Os próximos comprovantes serão lidos por ela.'; refreshBar();
       } catch (e) { st.textContent = '✗ ' + (e.message || 'Não funcionou.'); }
     };
     const off = d.querySelector('#xoff'); if (off) off.onclick = async () => { await kvSet(AIK, null); d.close(); refreshBar(); say('IA desconectada. A leitura volta a ser feita só no aparelho.'); };
@@ -614,7 +636,7 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
   function addNewButton() { const sb = $('#sb'); if (sb && !$('#pnew')) $('#new').insertAdjacentHTML('beforebegin', '<button id="pnew" title="Nova viagem (Belisco Pro)">✈</button>'); }
   addNewButton();
   const st = document.createElement('style');
-  st.textContent = `#tripbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--bd)}#tripbar button{padding:6px 10px;border-radius:8px}#tripbar #pia.iaon{color:var(--ac,#D7263D);font-weight:600}
+  st.textContent = `#tripbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--bd)}#tripbar button{padding:6px 10px;border-radius:8px}#cgo:disabled{opacity:.4;cursor:not-allowed}#tripbar #pia.iaon{color:var(--ac,#D7263D);font-weight:600}
   .trip{margin:6px 0 14px;user-select:none;overflow-x:auto}@media(max-width:600px){.tript th:nth-child(4),.tript td:nth-child(4),.tript th:nth-child(5),.tript td:nth-child(5),.tript th:first-child,.tript td:first-child{display:none}.tript{font-size:12px}#tripbar button{padding:5px 8px}}.trip-h{font-size:12px;color:var(--tx2);margin-bottom:6px}.tript{width:100%;border-collapse:collapse;font-size:13px}
   .tript th,.tript td{border-bottom:1px solid var(--bd);padding:6px 6px;text-align:left;vertical-align:top}.tript th{font-size:11px;color:var(--tx2);font-weight:600}
   .tript .num{text-align:right;white-space:nowrap}.tript tr[data-item]{cursor:pointer}.tript tr[data-item]:hover td{background:var(--bg2)}.trip-tot{text-align:right;margin-top:6px;font-size:14px}.trip-tot b{margin-left:8px}
