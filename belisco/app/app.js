@@ -1061,7 +1061,9 @@ const fixLists = h => { // item de lista que ficou solto (a lista foi apagada do
 
 /* --- editar juntos: arquivo no Google Drive --- */
 // 0.4: so os arquivos que o Belisco criou ou que a pessoa escolheu no seletor do Google (escopo nao sensivel)
-const SHARE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+// drive.install: o Belisco aparece em "Abrir com" no Google Drive (os dois sao nao sensiveis)
+const SHARE_SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.install';
+const SH_MIME = 'application/vnd.belisco.nota+json', SH_EXT = '.belisco';
 const loadPicker = () => new Promise((res, rej) => {
   const go = () => window.gapi.load('picker', { callback: res, onerror: () => rej(new Error('Não consegui abrir o seletor do Google.')) });
   if (window.gapi && window.gapi.load) return go();
@@ -1075,7 +1077,7 @@ const Shared = {
   g() {
     const id = this.clientId();
     if (!id) throw new Error('Para editar junto, conecte antes o Google em "Sincronização e dados" (ID do cliente do Google).');
-    if (!this.ad || this.ad.__id !== id) { this.ad = googleAdapter({ clientId: id, scope: SHARE_SCOPE, rtKey: 'ggrt-share2' }); this.ad.__id = id; }
+    if (!this.ad || this.ad.__id !== id) { this.ad = googleAdapter({ clientId: id, scope: SHARE_SCOPE, rtKey: 'ggrt-share3' }); this.ad.__id = id; }
     return this.ad;
   },
   api(path, opt = {}) { return this.g().call(path.startsWith('http') ? path : DAPI + path, opt); },
@@ -1086,7 +1088,7 @@ const Shared = {
     const t = await this.g().token(true); await loadPicker();
     return new Promise(res => {
       const P = google.picker;
-      const v = new P.DocsView(P.ViewId.DOCS).setOwnedByMe(false).setMimeTypes('application/json').setQuery('Belisco').setMode(P.DocsViewMode.LIST);
+      const v = new P.DocsView(P.ViewId.DOCS).setOwnedByMe(false).setMimeTypes('application/json,' + SH_MIME).setQuery('Belisco').setMode(P.DocsViewMode.LIST);
       new P.PickerBuilder().addView(v).enableFeature(P.Feature.MULTISELECT_ENABLED).setOAuthToken(t).setDeveloperKey(BCFG.pickerKey).setAppId(BCFG.appId)
         .setLocale('pt-BR').setTitle('Escolha as notas do Belisco compartilhadas com você')
         .setCallback(d => { if (d.action === P.Action.PICKED) res((d.docs || []).map(x => x.id)); else if (d.action === P.Action.CANCEL) res([]); })
@@ -1105,23 +1107,23 @@ const Shared = {
   },
   body: n => JSON.stringify({ fosShared: 1, html: n.html, t: Date.now() }),
   async upload(n) { // devolve a versao nova do arquivo
-    const r = await this.api(`${DUP}/${n.share.fid}?uploadType=media&fields=version`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: this.body(n) });
+    const r = await this.api(`${DUP}/${n.share.fid}?uploadType=media&fields=version`, { method: 'PATCH', headers: { 'Content-Type': n.share.mime || 'application/json' }, body: this.body(n) });
     return String((await r.json()).version);
   },
   async create(n) {
     const parent = await this.folder(), bd = 'fosb' + uid();
-    const meta = { name: fileBase(n) + ' (Belisco).json', parents: [parent], mimeType: 'application/json', properties: { fosNota: '1' },
-      description: 'Nota compartilhada do Belisco. Para editar junto, abra pelo app Belisco (Compartilhadas).' };
-    const body = `--${bd}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: application/json\r\n\r\n${this.body(n)}\r\n--${bd}--`;
+    const meta = { name: fileBase(n) + ' (Belisco)' + SH_EXT, parents: [parent], mimeType: SH_MIME, properties: { fosNota: '1' },
+      description: 'Nota compartilhada do Belisco. Para editar junto, clique em "Abrir com" > Belisco.' };
+    const body = `--${bd}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: ${SH_MIME}\r\n\r\n${this.body(n)}\r\n--${bd}--`;
     const j = await (await this.api(`${DUP}?uploadType=multipart&fields=id,version`, { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + bd }, body })).json();
-    n.share = { fid: j.id, owner: true, ver: String(j.version), base: n.html }; persist();
+    n.share = { fid: j.id, owner: true, ver: String(j.version), base: n.html, mime: SH_MIME }; persist();
   },
   async invite(n, email) {
     if (n.locked) throw new Error('Notas bloqueadas não podem ser editadas em conjunto. Tire o bloqueio primeiro.');
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('E-mail inválido.');
     await this.connect();
     if (!n.share) await this.create(n);
-    const msg = `Compartilhei com você a nota "${title(n)}" no Belisco, e você pode editar junto.\n\nNo Belisco, abra "Compartilhadas", toque em "Adicionar nota compartilhada comigo" e escolha esta nota. Depois, as mudanças dos dois aparecem sozinhas.`;
+    const msg = `Compartilhei com você a nota "${title(n)}" no Belisco, e você pode editar junto.\n\nPara abrir: clique no arquivo e use "Abrir com" > Belisco (ou, no Belisco, "Compartilhadas" > "Adicionar nota compartilhada comigo"). Depois, as mudanças dos dois aparecem sozinhas.`;
     await this.api(`files/${n.share.fid}/permissions?sendNotificationEmail=true&emailMessage=${encodeURIComponent(msg)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'user', role: 'writer', emailAddress: email }) });
     n.share.who = [...new Set([...(n.share.who || []), email])]; persist(); this.schedule();
   },
@@ -1138,21 +1140,38 @@ const Shared = {
     // 0.4: sem acesso ao Drive inteiro, nao da para procurar sozinho; a pessoa escolhe no seletor do Google
     if (!interactive) return 0;
     await this.connect();
-    const files = [];
-    for (const id of await this.pick()) { try { files.push(await (await this.api(`files/${id}?fields=id,name,version,properties,owners(displayName,emailAddress)`)).json()); } catch (e) { } }
     let added = 0;
-    for (const f of files) {
-      if (!f.properties || f.properties.fosNota !== '1') continue;
-      if (S.notes.some(n => n.share && n.share.fid === f.id)) continue;
-      S.shareIgnore = (S.shareIgnore || []).filter(x => x !== f.id); // escolheu de novo: volta a aparecer
-      let j; try { j = JSON.parse(await (await this.api(`files/${f.id}?alt=media`)).text()); } catch (e) { continue; }
-      if (!j || !j.fosShared) continue;
-      let fo = S.folders.find(x => x.name === SH_LOCAL); if (!fo) { fo = { id: uid(), name: SH_LOCAL, parent: null }; S.folders.push(fo); }
-      const o = (f.owners || [])[0] || {};
-      makeNote(j.html || '<h1>Nota compartilhada</h1>', fo.id, { share: { fid: f.id, owner: false, ver: String(f.version), base: j.html || '', from: o.displayName || o.emailAddress || '' } });
-      added++;
-    }
+    for (const id of await this.pick()) { try { if (await this.addFile(id)) added++; } catch (e) { } }
     this.lastScan = Date.now(); if (added) { persist(); refresh(); } return added;
+  },
+  // Busca um arquivo do Drive (escolhido no seletor ou aberto pelo "Abrir com") e o transforma em nota compartilhada.
+  // Devolve a nota (nova ou a que ja existia) ou null se o arquivo nao for uma nota do Belisco.
+  async addFile(id) {
+    const f = await (await this.api(`files/${id}?fields=id,name,version,mimeType,properties,owners(displayName,emailAddress)`)).json();
+    if (!f.properties || f.properties.fosNota !== '1') return null;
+    const had = S.notes.find(n => n.share && n.share.fid === f.id && !n.deleted); if (had) return had;
+    S.shareIgnore = (S.shareIgnore || []).filter(x => x !== f.id);
+    let j; try { j = JSON.parse(await (await this.api(`files/${f.id}?alt=media`)).text()); } catch (e) { return null; }
+    if (!j || !j.fosShared) return null;
+    let fo = S.folders.find(x => x.name === SH_LOCAL); if (!fo) { fo = { id: uid(), name: SH_LOCAL, parent: null }; S.folders.push(fo); }
+    const o = (f.owners || [])[0] || {};
+    return makeNote(j.html || '<h1>Nota compartilhada</h1>', fo.id, { share: { fid: f.id, owner: false, ver: String(f.version), base: j.html || '', from: o.displayName || o.emailAddress || '', mime: f.mimeType === SH_MIME ? SH_MIME : 'application/json' } });
+  },
+  // "Abrir com > Belisco" no Google Drive: o Drive abre o app com ?state={"ids":[...],"action":"open"} e libera o arquivo.
+  async fromDrive() {
+    const st = new URLSearchParams(location.search).get('state'); if (!st) return;
+    history.replaceState(null, '', location.pathname);
+    let o; try { o = JSON.parse(st); } catch (e) { return; }
+    if (!o || o.action !== 'open' || !Array.isArray(o.ids) || !o.ids.length) return;
+    try {
+      if (!this.clientId()) throw new Error('Esta versão do Belisco não tem o login do Google configurado.');
+      // no navegador, a janela de login do Google so abre depois de um clique da pessoa
+      if (!this.g().canSilent() && !await yes('Abrir a nota compartilhada que veio do Google Drive?')) return;
+      await this.connect();
+      let last = null; for (const id of o.ids) { const n = await this.addFile(id); if (n) last = n; }
+      if (!last) throw new Error('Esse arquivo não é uma nota compartilhada do Belisco.');
+      persist(); openNote(last); this.schedule();
+    } catch (e) { this.msg = 'Abrir do Drive: ' + (e && e.message || e); V.sel = { type: 'shared', id: null }; refresh(); }
   },
   async syncNote(n) {
     const sh = n.share;
@@ -1281,7 +1300,7 @@ async function init() {
   }
   $('#app').innerHTML = `<div id="side"></div><div id="list"><div id="sb" style="display:flex;gap:6px"><input id="q" placeholder="Buscar (Ctrl+F)" type="search"><button id="sortb" title="Ordenar">${I.sort}</button><button id="tplb" title="Nova nota a partir de um modelo">${I.list}</button><button id="new" title="Nova nota (Ctrl+N)">${I.new}</button></div><div id="notes"></div></div><div id="main"></div>`;
   bind(); V.note = (visible().sort((a, b) => b.updated - a.updated)[0] || {}).id || null; refresh();
-  Sync.start(); Shared.start();
+  Sync.start(); Shared.start(); Shared.fromDrive();
   drainInbox(); if (bus) bus.onmessage = () => drainInbox(); addEventListener('focus', drainInbox); document.addEventListener('visibilitychange', () => { if (!document.hidden) drainInbox(); });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
 }
