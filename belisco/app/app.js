@@ -990,9 +990,12 @@ const Sync = {
     try {
       const ad = this.adapter(), remote = await ad.list(), rmap = new Map(remote.map(f => [f.name, f.version]));
       let changed = false; const done = new Set();
+      // O Google Drive numera as versoes (1, 2, 3...) e a listagem pode atrasar alguns segundos depois de gravar: uma versao
+      // MENOR que a que este aparelho acabou de gravar nao e mudanca de outro aparelho (antes isso criava notas "(conflito)").
+      const newer = (rv, sv) => { if (rv === undefined) return false; if (!sv) return true; const a = +rv, b = +sv; return isFinite(a) && isFinite(b) && String(a) === String(rv) && String(b) === String(sv) ? a > b : rv !== sv; };
       const attList = o => o.locked ? (o.atts || []) : attIds(o.html);
-      const pushNote = async n => { const { sv, su, ...rest } = n; for (const a of attList(rest)) { if (c.atts[a]) continue; const b = await kvGet('att:' + a); if (!b) continue; await ad.put('a-' + a + '.json', await this.wrap(JSON.stringify({ type: b.type, b64: await blobToB64(b) }))); c.atts[a] = 1; }
-        const v = await ad.put('n-' + n.id + '.json', await this.wrap(JSON.stringify(rest))); done.add(n.id); n.sv = v; n.su = n.updated; };
+      const pushNote = async n => { const u0 = n.updated, { sv, su, ...rest } = n; for (const a of attList(rest)) { if (c.atts[a]) continue; const b = await kvGet('att:' + a); if (!b) continue; await ad.put('a-' + a + '.json', await this.wrap(JSON.stringify({ type: b.type, b64: await blobToB64(b) }))); c.atts[a] = 1; }
+        const v = await ad.put('n-' + n.id + '.json', await this.wrap(JSON.stringify(rest))); done.add(n.id); n.sv = v; n.su = u0; }; // se a nota mudou durante o envio, u0 != updated e ela vai de novo na proxima rodada
       const pullNote = async (id, v) => { const o = JSON.parse(await this.unwrap(await ad.get('n-' + id + '.json')));
         for (const a of attList(o)) { const loc = await kvGet('att:' + a); if (loc && isEncAtt(loc) === !!o.locked) continue; if (!rmap.has('a-' + a + '.json')) continue; const j = JSON.parse(await this.unwrap(await ad.get('a-' + a + '.json'))); await kvSet('att:' + a, await b64ToBlob(j.b64, j.type)); c.atts[a] = 1; }
         done.add(id); o.sv = v; o.su = o.updated; const i = S.notes.findIndex(x => x.id === id); if (i >= 0) S.notes[i] = o; else S.notes.push(o); changed = true; };
@@ -1005,7 +1008,7 @@ const Sync = {
       for (const id of rids) {
         const rv = rmap.get('n-' + id + '.json'), n = getNote(id);
         if (!n) { await pullNote(id, rv); continue; }
-        const rch = rv !== n.sv, lch = n.updated !== n.su;
+        const rch = newer(rv, n.sv), lch = n.updated !== n.su;
         if (rch && lch) { const copy = JSON.parse(JSON.stringify(n)); copy.id = uid(); delete copy.sv; delete copy.su; delete copy.share; copy.conflict = true; copy.updated = Date.now(); if (!copy.locked) copy.html = copy.html.replace(/<h1>([^<]*)<\/h1>/, '<h1>$1 (conflito)</h1>'); else copy.title = (copy.title || 'Nota') + ' (conflito)'; S.notes.push(copy); await pullNote(id, rv); await pushNote(copy); }
         else if (rch) await pullNote(id, rv);
         else if (lch) await pushNote(n);
@@ -1015,7 +1018,7 @@ const Sync = {
       const meta = () => JSON.stringify({ folders: S.folders, smart: S.smart }), mh = meta(), rmv = rmap.get('meta.json');
       const push = async () => { c.mv = await ad.put('meta.json', await this.wrap(meta())); c.mh = meta(); };
       if (rmv === undefined) await push();
-      else { const rch = rmv !== c.mv, lch = mh !== c.mh;
+      else { const rch = newer(rmv, c.mv), lch = mh !== c.mh;
         if (rch) { const o = JSON.parse(await this.unwrap(await ad.get('meta.json')));
           if (lch) { const uni = (a, b) => [...b, ...a.filter(x => !b.some(y => y.id === x.id))]; S.folders = uni(S.folders, o.folders || []); S.smart = uni(S.smart, o.smart || []); changed = true; await push(); }
           else { S.folders = o.folders || []; S.smart = o.smart || []; c.mv = rmv; c.mh = meta(); changed = true; } }
