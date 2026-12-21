@@ -18,13 +18,45 @@
   const num = s => { s = String(s || '').trim().replace(/\s/g, '').replace(/[^\d.,-]/g, ''); if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, ''); const v = parseFloat(s); return isFinite(v) ? Math.round(v * 100) / 100 : 0; };
   const opts = (list, sel) => list.map(x => `<option${x === sel ? ' selected' : ''}>${esc(x)}</option>`).join('');
 
+  /* CNPJ: o OCR costuma trocar 0 por O, 1 por I/l, 5 por S, 8 por B e perder pontos e barras. Valida os digitos verificadores. */
+  const cnpjOk = d => {
+    if (!/^\d{14}$/.test(d) || /^(\d)\1+$/.test(d)) return false;
+    const dv = n => { let s = 0, w = n - 7; for (let i = 0; i < n; i++) { s += +d[i] * w--; if (w < 2) w = 9; } const r = s % 11; return r < 2 ? 0 : 11 - r; };
+    return dv(12) === +d[12] && dv(13) === +d[13];
+  };
+  const fmtCnpj = d => `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+  const fixDig = x => x.replace(/[OoQD]/g, '0').replace(/[Il|!]/g, '1').replace(/[Ss]/g, '5').replace(/B/g, '8').replace(/Z/g, '2').replace(/G/g, '6');
+  function findCnpj(t, L) {
+    const cands = [];
+    L.forEach((l, i) => { if (/C\.?\s*N\.?\s*P\.?\s*J|CNP[JI1]|CPNJ|CMPJ/i.test(l)) { const after = l.replace(/^.*?(C\.?\s*N\.?\s*P\.?\s*J|CNP[JI1]|CPNJ|CMPJ)\.?\s*:?/i, ''); cands.push(after, after + ' ' + (L[i + 1] || '')); } });
+    for (const m of t.matchAll(/[\dOoIlSB]{2}[.,\s]?[\dOoIlSB]{3}[.,\s]?[\dOoIlSB]{3}\s*[\/|1lI]?\s*[\dOoIlSB]{4}\s*[-–.]?\s*[\dOoIlSB]{2}/g)) cands.push(m[0]);
+    let loose = '';
+    for (const c of cands) {
+      const d = fixDig(c).replace(/\D/g, '');
+      for (let i = 0; i + 14 <= d.length; i++) { const x = d.slice(i, i + 14); if (cnpjOk(x)) return fmtCnpj(x); }
+      if (!loose && d.length === 14) loose = fmtCnpj(d);
+    }
+    return loose; // 14 digitos sem validar: melhor mostrar para a pessoa conferir do que deixar vazio
+  }
+  /* Nome: prefere a razao social (LTDA, ME, S/A...) ou a linha logo acima do CNPJ; ignora cabecalhos da nota e enderecos */
+  const JUNK = /CNPJ|CPF|\bIE\b|I\.E\.|INSCRI|DOCUMENTO|NFC|NF-?E|AUXILIAR|CUPOM|EXTRATO|DANFE|CONSUMIDOR|ELETR[OÔ]NICA|FISCAL|SAT\b|^RUA\b|^R\.|^AV\b|^AV\.|AVENIDA|ALAMEDA|RODOVIA|ROD\.|BAIRRO|CEP|TEL\b|FONE|WWW|HTTP|@|SEJA BEM|OBRIGAD|VOLTE SEMPRE|CONSULTE|EMISS/i;
+  const letters = l => (l.match(/[A-Za-zÀ-ú]/g) || []).length;
+  const clean = l => l.replace(/[^\p{L}\p{N}&.,'\-\/ ]/gu, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 60);
+  function findName(L) {
+    const top = L.slice(0, 12), ok = l => !JUNK.test(l) && letters(l) >= 4 && letters(l) / l.replace(/\s/g, '').length > 0.6;
+    const corp = top.find(l => ok(l) && /\b(LTDA|EIRELI|S\.?\/?A\.?|ME|EPP|MEI|COM[EÉ]RCIO|IND[UÚ]STRIA|RESTAURANTE|LANCHONETE|PADARIA|SUPERMERCADO|MERCADO|POSTO|HOTEL|POUSADA|FARM[AÁ]CIA|DROGARIA|AUTO ?POSTO)\b/i.test(l));
+    if (corp) return clean(corp);
+    const ci = top.findIndex(l => /CNPJ|CNP[JI1]/i.test(l));
+    for (let i = ci - 1; i >= 0; i--) if (ok(top[i])) return clean(top[i]);
+    const first = top.find(ok); return first ? clean(first) : '';
+  }
+
   /* ---------- leitura do cupom (testavel: window.BeliscoPro.parse) ---------- */
   function parse(text) {
     const t = String(text || '').replace(/\r/g, '');
     const L = t.split('\n').map(x => x.trim()).filter(Boolean);
     const r = { est: '', cnpj: '', date: '', val: 0, pay: '', cat: 'Outros', key: '' };
-    const cn = t.match(/\b\d{2}[.,]?\d{3}[.,]?\d{3}\s*\/\s*\d{4}\s*-\s*\d{2}\b/);
-    if (cn) { const d = cn[0].replace(/\D/g, ''); if (d.length === 14) r.cnpj = `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`; }
+    r.cnpj = findCnpj(t, L);
     // data: a primeira que pareca valida (dd/mm/aaaa ou dd/mm/aa)
     for (const m of t.matchAll(/\b(\d{2})[\/.-](\d{2})[\/.-](\d{4}|\d{2})\b/g)) {
       let [, d, mo, y] = m; d = +d; mo = +mo; y = +y; if (y < 100) y += 2000;
@@ -43,11 +75,7 @@
     if (!r.val) { const all = (t.match(MV) || []).map(num).filter(v => v > 0 && v < 100000); if (all.length) r.val = Math.max(...all); }
     const P = t.toUpperCase();
     if (/PIX/.test(P)) r.pay = 'Pix'; else if (/CR[ÉE]DITO/.test(P)) r.pay = 'Crédito'; else if (/D[ÉE]BITO/.test(P)) r.pay = 'Débito'; else if (/DINHEIRO/.test(P)) r.pay = 'Dinheiro';
-    // estabelecimento: primeira linha com texto de verdade
-    for (const l of L.slice(0, 8)) {
-      if (/CNPJ|CPF|DOCUMENTO|NFC|NF-?E|AUXILIAR|CUPOM|EXTRATO|DANFE|^\W*$|^\d/i.test(l)) continue;
-      if ((l.match(/[A-Za-zÀ-ú]/g) || []).length >= 3) { r.est = l.replace(/\s{2,}/g, ' ').slice(0, 60); break; }
-    }
+    r.est = findName(L);
     const W = (r.est + ' ' + P).toUpperCase();
     if (/HOTEL|POUSADA|HOSTEL|HOSPEDAGEM|AIRBNB/.test(W)) r.cat = 'Hospedagem';
     else if (/POSTO|COMBUST|GASOLINA|ETANOL|DIESEL/.test(W)) r.cat = 'Combustível';
@@ -141,13 +169,13 @@
         <div class="prow"><label>Data<input id="id" type="date" value="${esc(it.date || '')}"></label><label>Valor<input id="iv" inputmode="decimal" value="${it.val ? String(it.val.toFixed(2)).replace('.', ',') : ''}" placeholder="0,00"></label><label>Moeda<select id="im">${opts(CURS, it.cur || tr.cur || 'BRL')}</select></label></div>
         <label>Estabelecimento<input id="ie" value="${esc(it.est || '')}"></label>
         <div class="prow"><label>Categoria<select id="ic">${opts(CATS, it.cat || 'Outros')}</select></label><label>Pagamento<select id="ip"><option></option>${opts(PAYS, it.pay || '')}</select></label></div>
-        <div class="prow"><label>CNPJ<input id="ij" value="${esc(it.cnpj || '')}"></label></div>
+        ${it.raw ? `<details class="praw"><summary>Ver o texto que o Belisco leu</summary><pre>${esc(it.raw)}</pre></details>` : ''}<div class="prow"><label>CNPJ<input id="ij" value="${esc(it.cnpj || '')}"></label></div>
         <div class="prow"><label>Projeto<input id="ipj" value="${esc(it.proj ?? tr.proj ?? '')}"></label><label>Centro de custo<input id="icc" value="${esc(it.cc ?? tr.cc ?? '')}"></label></div></div>
         <button class="btnr" data-ok>${it.id ? 'Salvar' : 'Lançar'}</button> <button data-no>Cancelar</button>${it.id ? ' <button id="idel" style="color:var(--err)">Apagar</button>' : ''}`, x => {
         const v = num(x.querySelector('#iv').value);
         out = { ...it, date: x.querySelector('#id').value, val: v, cur: x.querySelector('#im').value, est: x.querySelector('#ie').value.trim(), cat: x.querySelector('#ic').value,
           pay: x.querySelector('#ip').value, cnpj: x.querySelector('#ij').value.trim(), proj: x.querySelector('#ipj').value.trim(), cc: x.querySelector('#icc').value.trim() };
-        delete out.thumb;
+        delete out.thumb; delete out.raw;
       });
       const b = d.querySelector('#idel'); if (b) b.onclick = () => { del = true; d.close(); };
       d.addEventListener('close', () => res(del ? 'del' : out));
@@ -159,7 +187,7 @@
     try { img = await loadImg(file); } catch (e) { say(e.message); return; }
     const wait = askDlg(`<h3>Lendo o comprovante…</h3><p id="pst">Preparando a imagem</p><p class="pinfo">Na primeira vez o leitor é baixado (alguns MB). Depois funciona sem internet.</p>`, () => { });
     const st = wait.querySelector('#pst'); let r = {};
-    try { const txt = await ocr(forOcr(img), p => { st.textContent = 'Lendo… ' + p + '%'; }); r = parse(txt); window.BeliscoPro.lastText = txt; if (!r.val) info = 'Não consegui ler o valor: confira e preencha.'; }
+    try { const txt = await ocr(forOcr(img), p => { st.textContent = 'Lendo… ' + p + '%'; }); r = parse(txt); r.raw = txt; window.BeliscoPro.lastText = txt; if (!r.val) info = 'Não consegui ler o valor: confira e preencha.'; }
     catch (e) { info = (e && e.message || 'Não consegui ler o comprovante.') + ' Preencha os dados.'; }
     wait.close();
     const dup = tr.items.find(x => (r.key && x.key === r.key) || (r.val && x.val === r.val && x.date === r.date && ((r.cnpj && x.cnpj === r.cnpj) || (!r.cnpj && r.est && x.est === r.est))));
@@ -184,19 +212,79 @@
     redraw(n);
   }
 
-  /* ---------- planilha (CSV para Excel, Google Planilhas, LibreOffice) ---------- */
+  /* ---------- planilha: Excel (.xlsx) de verdade, abre no Excel, Google Planilhas, Numbers e LibreOffice ---------- */
+  const HEAD = ['Viagem', 'Ida', 'Volta', 'Projeto', 'Centro de custo', 'Data', 'Estabelecimento', 'CNPJ', 'Categoria', 'Pagamento', 'Moeda', 'Valor', 'Chave NFC-e'];
+  const rowsOf = n => { const tr = n.trip; return tr.items.map(it => [tr.name, tr.from, tr.to, it.proj ?? tr.proj, it.cc ?? tr.cc, it.date, it.est, it.cnpj, it.cat, it.pay, it.cur, +it.val || 0, it.key || '']); };
   function csv(n) {
-    const tr = n.trip, q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-    const rows = [['Viagem', 'Ida', 'Volta', 'Projeto', 'Centro de custo', 'Data', 'Estabelecimento', 'CNPJ', 'Categoria', 'Pagamento', 'Moeda', 'Valor', 'Chave NFC-e']];
-    for (const it of tr.items) rows.push([tr.name, fmtD(tr.from), fmtD(tr.to), it.proj ?? tr.proj, it.cc ?? tr.cc, fmtD(it.date), it.est, it.cnpj, it.cat, it.pay, it.cur, (+it.val || 0).toFixed(2).replace('.', ','), it.key ? "'" + it.key : '']);
-    rows.push([]);
-    for (const [c, v] of Object.entries(totals(tr.items))) rows.push(['Total ' + c, '', '', '', '', '', '', '', '', '', c, v.toFixed(2).replace('.', ',')]);
+    const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    const rows = [HEAD, ...rowsOf(n).map(r => r.map((v, i) => [1, 2, 5].includes(i) ? fmtD(v) : i === 11 ? v.toFixed(2).replace('.', ',') : v))];
     return '\ufeff' + rows.map(r => r.map(q).join(';')).join('\r\n') + '\r\n';
   }
-  function exportCsv(n) {
-    const name = (n.trip.name || 'viagem').replace(/[^\p{L}\p{N} _-]/gu, '').trim().replace(/\s+/g, '-') + '-despesas.csv';
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv(n)], { type: 'text/csv;charset=utf-8' })); a.download = name; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  const CRC = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0; } return t; })();
+  const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  function zip(files) { // sem compressao (store): simples e aceito por todos os leitores
+    const te = new TextEncoder(), parts = [], cen = []; let off = 0;
+    for (const [name, text] of files) {
+      const nb = te.encode(name), db = typeof text === 'string' ? te.encode(text) : text, c = crc32(db);
+      const h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint32(14, c, true); h.setUint32(18, db.length, true); h.setUint32(22, db.length, true); h.setUint16(26, nb.length, true);
+      const z = new DataView(new ArrayBuffer(46)); z.setUint32(0, 0x02014b50, true); z.setUint16(4, 20, true); z.setUint16(6, 20, true); z.setUint16(8, 0x0800, true); z.setUint32(16, c, true); z.setUint32(20, db.length, true); z.setUint32(24, db.length, true); z.setUint16(28, nb.length, true); z.setUint32(42, off, true);
+      parts.push(new Uint8Array(h.buffer), nb, db); cen.push(new Uint8Array(z.buffer), nb); off += 30 + nb.length + db.length;
+    }
+    const cl = cen.reduce((a, b) => a + b.length, 0), e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cl, true); e.setUint32(16, off, true);
+    return new Blob([...parts, ...cen, new Uint8Array(e.buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+  const xe = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  const col = i => String.fromCharCode(65 + i);
+  const serial = iso => { if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return null; const [y, m, d] = iso.split('-').map(Number); return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000); };
+  function xlsx(n) {
+    const rows = rowsOf(n), tr = n.trip; let x = '';
+    const cell = (r, i, v, st) => {
+      const ref = col(i) + r;
+      if (typeof v === 'number') return `<c r="${ref}" s="${st || 2}"><v>${v}</v></c>`;
+      if (v && typeof v === 'object' && v.f) return `<c r="${ref}" s="${st || 4}"><f>${xe(v.f)}</f><v>${v.v}</v></c>`;
+      if (v === '' || v == null) return '';
+      return `<c r="${ref}" t="inlineStr"${st ? ` s="${st}"` : ''}><is><t xml:space="preserve">${xe(v)}</t></is></c>`;
+    };
+    x += '<row r="1">' + HEAD.map((h, i) => cell(1, i, h, 1)).join('') + '</row>';
+    rows.forEach((r, k) => {
+      const R = k + 2;
+      x += `<row r="${R}">` + r.map((v, i) => { if ([1, 2, 5].includes(i)) { const s = serial(v); return s == null ? cell(R, i, v) : cell(R, i, s, 3); } return cell(R, i, v); }).join('') + '</row>';
+    });
+    let R = rows.length + 3; const last = rows.length + 1;
+    for (const [c, v] of Object.entries(totals(tr.items))) {
+      x += `<row r="${R}">` + cell(R, 10, 'Total ' + c, 1) + cell(R, 11, { f: `SUMIF(K2:K${last},"${c}",L2:L${last})`, v }) + '</row>'; R++;
+    }
+    const W = [22, 11, 11, 16, 16, 11, 34, 20, 16, 12, 8, 13, 48];
+    const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${W.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${x}</sheetData><autoFilter ref="A1:M${last}"/></worksheet>`;
+    const styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="5"><xf/><xf fontId="1" applyFont="1"/><xf numFmtId="4" applyNumberFormat="1"/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="4" fontId="1" applyNumberFormat="1" applyFont="1"/></cellXfs></styleSheet>';
+    const sname = xe((tr.name || 'Viagem').replace(/[\[\]:*?\/\\]/g, ' ').slice(0, 31));
+    return zip([
+      ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+      ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+      ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${sname}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${sname.replace(/'/g, "''")}'!$A$1:$M$${last}</definedName></definedNames></workbook>`],
+      ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+      ['xl/worksheets/sheet1.xml', sheet], ['xl/styles.xml', styles]]);
+  }
+  // salva o arquivo: no app de computador pelo dialogo "Salvar como"; no navegador, download (ou compartilhar, no celular)
+  async function saveBlob(name, blob) {
+    const T = window.__TAURI__ && window.__TAURI__.core;
+    if (T) {
+      try { const p = await T.invoke('save_file', { name, data: Array.from(new Uint8Array(await blob.arrayBuffer())) }); if (p) say('Planilha salva em ' + p); }
+      catch (e) { say(typeof e === 'string' ? e : 'Não consegui salvar a planilha.'); }
+      return;
+    }
+    const file = new File([blob], name, { type: blob.type });
+    if (matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  }
+  function exportSheet(n) {
+    if (!n.trip.items.length) { say('A viagem ainda não tem comprovantes.'); return; }
+    const base = (n.trip.name || 'viagem').replace(/[^\p{L}\p{N} _-]/gu, '').trim().replace(/\s+/g, '-') + '-despesas';
+    const d = askDlg(`<h3>Exportar planilha</h3><p class="pinfo">${n.trip.items.length} comprovante(s).</p><button class="btnr" id="pxl">Excel (.xlsx)</button> <button id="pcv">CSV</button> <button data-no>Cancelar</button>`, () => { });
+    d.querySelector('#pxl').onclick = () => { d.close(); saveBlob(base + '.xlsx', xlsx(n)); };
+    d.querySelector('#pcv').onclick = () => { d.close(); saveBlob(base + '.csv', new Blob([csv(n)], { type: 'text/csv;charset=utf-8' })); };
   }
 
   /* ---------- ligacao com o app ---------- */
@@ -214,7 +302,7 @@
     const b = e.target.closest('#tripbar button');
     if (b) {
       if (b.id === 'pcam') $('#pfile').click(); else if (b.id === 'pgal') $('#pfile2').click();
-      else if (b.id === 'ptrip') editTrip(n); else if (b.id === 'pcsv') exportCsv(n);
+      else if (b.id === 'ptrip') editTrip(n); else if (b.id === 'pcsv') exportSheet(n);
       return;
     }
     const row = e.target.closest('#ed .trip tr[data-item]'); if (row) { editItem(n, row.dataset.item); return; }
@@ -236,9 +324,9 @@
   .tript small{color:var(--tx2)}.tript .mcat{display:none}@media(max-width:600px){.tript .mcat{display:inline}}.tript .vazio{color:var(--tx2);text-align:center;padding:14px}.trip-dica{font-size:11px;color:var(--tx2);margin-top:4px}
   .trip-rec{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}.trip-rec .att{margin:0}.att .pimg{width:100%;border-radius:6px;display:block}
   .pform label{display:block;font-size:12px;color:var(--tx2);margin:6px 0}.pform input,.pform select{display:block;width:100%;box-sizing:border-box;padding:7px;margin-top:3px;font-size:15px}
-  .prow{display:flex;gap:8px}.prow label{flex:1;min-width:0}.pinfo{font-size:13px;color:var(--tx2)}.pthumb{max-height:160px;max-width:100%;border-radius:6px;display:block;margin:4px auto}`;
+  .prow{display:flex;gap:8px}.prow label{flex:1;min-width:0}.pinfo{font-size:13px;color:var(--tx2)}.praw{font-size:12px;margin:6px 0}.praw pre{white-space:pre-wrap;max-height:180px;overflow:auto;background:var(--bg2);padding:6px;border-radius:6px;font-size:11px;user-select:text}.pthumb{max-height:160px;max-width:100%;border-radius:6px;display:block;margin:4px auto}`;
   document.head.appendChild(st);
 
-  window.BeliscoPro = { onRender, addNewButton, parse, csv, tripHtml, totals, num };
+  window.BeliscoPro = { onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
   if (V.note) refresh();
 })();
