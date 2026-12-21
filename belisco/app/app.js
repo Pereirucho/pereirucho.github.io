@@ -193,7 +193,7 @@ function renderSide() {
      <div class="sec">Tags</div>${Object.keys(tags).sort().map(t => `<div class="item${sel('tag', t)}" data-t="tag" data-i="${t}">${I.tag}<span>${esc(t)}</span><span class="n">${tags[t]}</span></div>`).join('') || '<div class="sec">Use #palavra numa nota</div>'}
      <div class="grow"></div>
      <div class="item${sel('trash', null)}" data-t="trash">${I.trash}<span>Apagadas</span><span class="n">${S.notes.filter(n => n.deleted).length}</span></div>
-     <div class="item" id="look">${I.palette}<span>Aparência</span></div><div class="item" id="cfg">${I.cloud}<span>Sincronização e dados</span></div><div id="syncst" style="font-size:11px;color:var(--tx2);padding:0 10px 4px">${esc(Sync.msg || '')}</div>`;
+     <div class="item" id="look">${I.palette}<span>Aparência</span></div><div class="item" id="cfg">${I.cloud}<span>Sincronização e dados</span></div><div class="item" id="pro">${I.spark}<span>Belisco Pro</span></div><div id="syncst" style="font-size:11px;color:var(--tx2);padding:0 10px 4px">${esc(Sync.msg || '')}</div>`;
 }
 
 /* ---------------- lista de notas ---------------- */
@@ -234,6 +234,7 @@ function renderMain() {
       : `<div id="meta">${fmtDate(n.updated)}${n.share ? (n.share.lost ? ' · <span style="color:var(--err)">não está mais compartilhada</span>' : ' · editando junto' + (n.share.from ? ' com ' + esc(n.share.from) : '')) : ''}</div><div id="ed" contenteditable="${trash ? 'false' : 'true'}" spellcheck="true"></div>`}`;
   const bl = backlinks(n.id); if (bl.length && $('#ed')) { const d = document.createElement('div'); d.id = 'bl'; d.innerHTML = '<b>Mencionada em:</b> ' + bl.map(x => `<a href="#" data-open="${x.id}">${esc(title(x))}</a>`).join(' ') ; m.appendChild(d); }
   const ed = $('#ed'); if (ed) { const h = htmlOf(n); ed.innerHTML = h || ''; if (!h) ed.focus(); hydrate(); }
+  if (window.BeliscoPro) BeliscoPro.onRender(n);
 }
 const body = () => { const n = getNote(V.note); return n; };
 
@@ -344,6 +345,7 @@ async function hydrate() {
     if (isEncAtt(blob)) { el.textContent = 'Anexo protegido pela senha da nota: ' + name; continue; }
     const url = URL.createObjectURL(blob);
     if (el.dataset.kind === 'sketch') { try { const j = JSON.parse(await blob.text()); const c = document.createElement('canvas'); c.width = j.w; c.height = j.h; renderStrokes(c.getContext('2d'), j); el.innerHTML = `<img class="skimg" alt="Desenho" src="${c.toDataURL('image/png')}"><div class="atn">Toque para editar o desenho</div>`; } catch (x) { el.textContent = 'Desenho ilegível.'; } continue; }
+    if (el.dataset.kind === 'photo') { el.innerHTML = `<a href="${url}" target="_blank" download="${esc(name)}"><img class="pimg" alt="${esc(name)}" src="${url}"></a>`; continue; }
     if (el.dataset.kind === 'audio') el.innerHTML = `<div class="atn">${esc(name)}</div><audio controls src="${url}"></audio>`;
     else el.innerHTML = `<a class="file" href="${url}" download="${esc(name)}">${I.clip}<span>${esc(name)}</span><small>${fmtSize(blob.size)}</small></a>`;
   }
@@ -538,6 +540,26 @@ const say = msg => askDlg(`<h3>${esc(msg)}</h3><button class="btnr" data-no>OK</
 const askDlg = (html, ok) => { const d = document.createElement('dialog'); d.innerHTML = html; document.body.appendChild(d); d.showModal(); d.addEventListener('close', () => d.remove()); const f = d.querySelector('[data-ok]'); if (f) f.onclick = () => { ok(d); d.close(); }; const c = d.querySelector('[data-no]'); if (c) c.onclick = () => d.close(); return d; };
 async function shrink(file) { const url = await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(file); }); const img = await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = url; }); const k = Math.min(1, 1400 / img.width); const c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', .85); }
 
+/* ---------------- Belisco Pro (opcional): o codigo so e baixado quando a pessoa ativa ---------------- */
+const PRO_KEY = 'belisco:pro';
+const proOn = () => { try { return localStorage.getItem(PRO_KEY) === '1'; } catch (e) { return false; } };
+function loadPro() {
+  if (window.BeliscoPro || document.getElementById('proscript')) return;
+  const me = document.querySelector('script[src^="app.js"]'), q = me ? (me.getAttribute('src').split('?')[1] || '') : '';
+  const s = document.createElement('script'); s.id = 'proscript'; s.src = 'pro.js' + (q ? '?' + q : ''); s.onerror = () => { s.remove(); say('Não consegui carregar o Belisco Pro. Confira a internet e tente de novo.'); }; document.head.appendChild(s);
+}
+function proDlg() {
+  const on = proOn();
+  const d = askDlg(`<h3>Belisco Pro</h3><p>Viagens e prestação de contas: tire foto dos comprovantes, o Belisco lê data, valor, estabelecimento e CNPJ, você confere e ele monta a tabela com o total por moeda. Exporta planilha para Excel ou Google Planilhas.</p>
+    <p style="color:var(--tx2);font-size:13px">É opcional: desligado, o Belisco fica mais leve e nada disso é baixado. A leitura dos comprovantes é feita no próprio aparelho; as fotos não saem dele, a não ser pela sua sincronização.</p>
+    <label style="display:block;margin:10px 0"><input type="checkbox" id="pron" ${on ? 'checked' : ''}> Ativar o Belisco Pro neste aparelho</label>
+    <button class="btnr" data-ok>OK</button>`, x => {
+    const v = x.querySelector('#pron').checked; if (v === on) return;
+    try { localStorage.setItem(PRO_KEY, v ? '1' : '0'); } catch (e) { }
+    if (v) loadPro(); else location.reload();
+  });
+}
+
 /* ---------------- Math Notes simples: "12,5 * 3 =" completa o resultado ---------------- */
 function mathCheck(ev) {
   if (ev.inputType !== 'insertText' || ev.data !== '=') return;
@@ -689,7 +711,7 @@ async function importVault(entries) { // entries: [{path, bytes()}]
 function bind() {
   $('#side').onclick = e => {
     const it = e.target.closest('.item'); if (e.target.closest('#addf')) return addFolder(); if (e.target.closest('#adds')) return addSmart();
-    if (!it) return; if (it.id === 'cfg') return settings(); if (it.id === 'look') return appearance(); if (it.id === 'daily') return dailyNote();
+    if (!it) return; if (it.id === 'cfg') return settings(); if (it.id === 'look') return appearance(); if (it.id === 'pro') return proDlg(); if (it.id === 'daily') return dailyNote();
     V.sel = { type: it.dataset.t, id: it.dataset.i || null }; V.note = null; go('lst'); refresh();
   };
   $('#side').oncontextmenu = e => { const it = e.target.closest('.item[data-t=folder],.item[data-t=smart]'); if (!it) return; e.preventDefault();
@@ -1312,6 +1334,7 @@ async function init() {
   $('#app').innerHTML = `<div id="side"></div><div id="list"><div id="sb" style="display:flex;gap:6px"><button id="bside" class="back" title="Pastas">${I.back}</button><input id="q" placeholder="Buscar (Ctrl+F)" type="search"><button id="sortb" title="Ordenar">${I.sort}</button><button id="tplb" title="Nova nota a partir de um modelo">${I.list}</button><button id="new" title="Nova nota (Ctrl+N)">${I.new}</button></div><div id="notes"></div></div><div id="main"></div>`;
   bind(); V.note = (visible().sort((a, b) => b.updated - a.updated)[0] || {}).id || null; refresh();
   $('#bside').onclick = goBack; if (matchMedia('(pointer:coarse)').matches) $('#q').placeholder = 'Buscar';
+  if (proOn()) loadPro();
   Sync.start(); Shared.start(); Shared.fromDrive();
   drainInbox(); if (bus) bus.onmessage = () => drainInbox(); addEventListener('focus', drainInbox); document.addEventListener('visibilitychange', () => { if (!document.hidden) drainInbox(); });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
