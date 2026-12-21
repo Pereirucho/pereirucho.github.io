@@ -187,22 +187,89 @@
   // janela de confirmacao de um comprovante
   function itemDlg(n, it, info) {
     return new Promise(res => {
-      let out = null, del = false; const tr = n.trip;
+      let out = null, del = false, qkey = it.key || ''; const tr = n.trip;
       const d = askDlg(`<h3>${it.id ? 'Corrigir comprovante' : 'Confira os dados do comprovante'}</h3>${info ? `<p class="pinfo">${info}</p>` : ''}<div class="pform">
         ${it.thumb ? `<img class="pthumb" src="${it.thumb}" alt="Comprovante">` : ''}
         <div class="prow"><label>Data<input id="id" type="date" value="${esc(it.date || '')}"></label><label>Valor<input id="iv" inputmode="decimal" value="${it.val ? String(it.val.toFixed(2)).replace('.', ',') : ''}" placeholder="0,00"></label><label>Moeda<select id="im">${opts(CURS, it.cur || tr.cur || 'BRL')}</select></label></div>
         <label>Estabelecimento<input id="ie" value="${esc(it.est || '')}"></label>
         <div class="prow"><label>Categoria<select id="ic">${opts(CATS, it.cat || 'Outros')}</select></label><label>Pagamento<select id="ip"><option></option>${opts(PAYS, it.pay || '')}</select></label></div>
-        ${it.raw ? `<details class="praw"><summary>Ver o texto que o Belisco leu</summary><pre>${esc(it.raw)}</pre></details>` : ''}<div class="prow"><label>CNPJ<input id="ij" value="${esc(it.cnpj || '')}"></label></div>
+        ${it.raw ? `<details class="praw"><summary>Ver o texto que o Belisco leu</summary><pre>${esc(it.raw)}</pre></details>` : ''}<div class="prow"><label>CNPJ<input id="ij" value="${esc(it.cnpj || '')}"></label>${it.key ? '' : '<button id="iqr" type="button" title="Aponte a câmera para o QR Code da nota" style="align-self:end;margin:6px 0">Ler QR Code</button>'}</div>
         <div class="prow"><label>Projeto<input id="ipj" value="${esc(it.proj ?? tr.proj ?? '')}"></label><label>Centro de custo<input id="icc" value="${esc(it.cc ?? tr.cc ?? '')}"></label></div></div>
         <button class="btnr" data-ok>${it.id ? 'Salvar' : 'Lançar'}</button> <button data-no>Cancelar</button>${it.id ? ' <button id="idel" style="color:var(--err)">Apagar</button>' : ''}`, x => {
         const v = num(x.querySelector('#iv').value);
         out = { ...it, date: x.querySelector('#id').value, val: v, cur: x.querySelector('#im').value, est: x.querySelector('#ie').value.trim(), cat: x.querySelector('#ic').value,
-          pay: x.querySelector('#ip').value, cnpj: x.querySelector('#ij').value.trim(), proj: x.querySelector('#ipj').value.trim(), cc: x.querySelector('#icc').value.trim() };
-        delete out.thumb; delete out.raw;
+          pay: x.querySelector('#ip').value, cnpj: x.querySelector('#ij').value.trim(), proj: x.querySelector('#ipj').value.trim(), cc: x.querySelector('#icc').value.trim(), key: qkey };
+        delete out.thumb; delete out.raw; delete out.qr;
       });
       const b = d.querySelector('#idel'); if (b) b.onclick = () => { del = true; d.close(); };
+      const qb = d.querySelector('#iqr'); if (qb) qb.onclick = async () => {
+        const q = parseQr(await scanQrLive()); if (!q) return;
+        qkey = q.key; if (q.cnpj) d.querySelector('#ij').value = q.cnpj; if (q.date) d.querySelector('#id').value = q.date; if (q.val) d.querySelector('#iv').value = q.val.toFixed(2).replace('.', ',');
+        qb.textContent = '✓ QR Code lido'; qb.disabled = true;
+      };
       d.addEventListener('close', () => res(del ? 'del' : out));
+    });
+  }
+
+  /* QR Code da NFC-e / SAT: traz a chave de acesso exata (CNPJ, ano/mes, numero) e, na NFC-e em contingencia e no SAT, tambem o valor e a data */
+  const JSQR = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+  let qrP = null;
+  const jsqr = () => window.jsQR ? Promise.resolve(window.jsQR) : (qrP || (qrP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = JSQR; s.onload = () => res(window.jsQR); s.onerror = () => { qrP = null; rej(new Error('sem leitor de QR')); }; document.head.appendChild(s); })));
+  function canvasOf(img, max, crop) {
+    const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, [cx, cy, cw, ch] = crop || [0, 0, w, h];
+    const s = Math.min(1, max / Math.max(cw, ch)), c = document.createElement('canvas'); c.width = Math.round(cw * s); c.height = Math.round(ch * s);
+    c.getContext('2d').drawImage(img, cx, cy, cw, ch, 0, 0, c.width, c.height); return c;
+  }
+  async function readQr(img) {
+    if ('BarcodeDetector' in window) { try { const d = new BarcodeDetector({ formats: ['qr_code'] }); const r = await d.detect(canvasOf(img, 2400)); const v = r.map(x => x.rawValue).find(x => /\d{44}/.test(x)); if (v) return v; } catch (e) { } }
+    const Q = await jsqr(); const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    // inteiro e depois em pedacos (o QR do cupom e pequeno numa foto comprida)
+    const tries = [[null, 1600], [null, 2400]];
+    for (let k = 0; k < 3; k++) tries.push([[0, Math.round(h * k / 3.5), w, Math.round(h / 2.2)], 1400]);
+    for (const [crop, max] of tries) {
+      const c = canvasOf(img, max, crop), d = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+      const r = Q(d.data, c.width, c.height, { inversionAttempts: 'dontInvert' }); if (r && /\d{44}/.test(r.data)) return r.data;
+    }
+    return '';
+  }
+  function parseQr(q) {
+    const m = String(q || '').match(/(?:[?&]p=)?(\d{44})((?:\|[^|&\s]*)*)/); if (!m || !keyOk(m[1])) return null;
+    const key = m[1], parts = m[2].split('|').slice(1), o = { key, cnpj: cnpjOk(key.slice(6, 20)) ? fmtCnpj(key.slice(6, 20)) : '' };
+    const yy = 2000 + +key.slice(2, 4), mm = key.slice(4, 6);
+    if (/^\d{14}$/.test(parts[0] || '')) { // SAT: chave|AAAAMMDDhhmmss|valor|...
+      o.date = `${parts[0].slice(0, 4)}-${parts[0].slice(4, 6)}-${parts[0].slice(6, 8)}`; if (/^\d+(\.\d+)?$/.test(parts[1] || '')) o.val = Math.round(+parts[1] * 100) / 100;
+    } else if (/^\d{1,2}$/.test(parts[2] || '') && /^\d+\.\d{2}$/.test(parts[3] || '')) { // NFC-e em contingencia: chave|versao|amb|dia|valor|...
+      o.date = `${yy}-${mm}-${String(+parts[2]).padStart(2, '0')}`; o.val = +parts[3];
+    }
+    return o;
+  }
+
+  // leitura do QR Code pela camera, ao vivo (mais confiavel que achar o QR numa foto do cupom inteiro)
+  function scanQrLive() {
+    return new Promise(async res => {
+      let stream = null, done = false, timer = 0, found = '';
+      const d = askDlg(`<h3>Aponte para o QR Code</h3><video id="qv" playsinline muted style="width:100%;max-height:60vh;background:#000;border-radius:8px"></video><p class="pinfo" id="qs">Abrindo a câmera…</p><button data-no>Cancelar</button>`, () => { });
+      const stop = () => { done = true; clearTimeout(timer); if (stream) stream.getTracks().forEach(t => t.stop()); };
+      d.addEventListener('close', () => { stop(); res(found); });
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+        const v = d.querySelector('#qv'); v.srcObject = stream; await v.play(); d.querySelector('#qs').textContent = 'Procurando o QR Code…';
+        const det = 'BarcodeDetector' in window ? new BarcodeDetector({ formats: ['qr_code'] }) : null, Q = det ? null : await jsqr();
+        const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
+        const tick = async () => {
+          if (done) return;
+          try {
+            if (v.videoWidth) {
+              let val = '';
+              if (det) { const r = await det.detect(v); val = (r.find(z => /\d{44}/.test(z.rawValue)) || {}).rawValue || ''; }
+              else { const s = Math.min(1, 1280 / v.videoWidth); c.width = v.videoWidth * s; c.height = v.videoHeight * s; x.drawImage(v, 0, 0, c.width, c.height); const r = Q(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { inversionAttempts: 'dontInvert' }); val = r && /\d{44}/.test(r.data) ? r.data : ''; }
+              if (val && parseQr(val)) { found = val; d.close(); return; }
+            }
+          } catch (e) { }
+          timer = setTimeout(tick, 200);
+        };
+        tick();
+      } catch (e) { d.querySelector('#qs').textContent = 'Não consegui abrir a câmera. Confira a permissão de câmera do navegador.'; }
     });
   }
 
@@ -231,14 +298,14 @@
   // devolve a imagem (para miniatura/foto) e o texto lido do comprovante
   async function readReceipt(file, onp) {
     if (isPdf(file)) return readPdf(file, onp);
-    const img = await loadImg(file); return { img, text: await ocr(forOcr(img), onp) };
+    const img = await loadImg(file); const [text, q] = await Promise.all([ocr(forOcr(img), onp), readQr(img).catch(() => '')]); return { img, text, qr: q };
   }
   const W_ = el => el.naturalWidth ? el : Object.assign(el, { naturalWidth: el.width, naturalHeight: el.height });
   async function addReceipt(n, file) {
     const tr = n.trip; let info = '', img = null, r = {};
     const wait = askDlg(`<h3>Lendo o comprovante…</h3><p id="pst">Preparando</p><p class="pinfo">Na primeira vez o leitor é baixado (alguns MB). Depois funciona sem internet.</p>`, () => { });
     const st = wait.querySelector('#pst');
-    try { const o = await readReceipt(file, p => { st.textContent = 'Lendo… ' + p + '%'; }); img = W_(o.img); r = parse(o.text); r.raw = o.text; window.BeliscoPro.lastText = o.text; if (!r.val) info = 'Não consegui ler o valor: confira e preencha.'; }
+    try { const o = await readReceipt(file, p => { st.textContent = 'Lendo… ' + p + '%'; }); img = W_(o.img); r = parse(o.text); r.raw = o.text; const q = parseQr(o.qr); if (q) { r.key = q.key; if (q.cnpj) r.cnpj = q.cnpj; if (q.val) r.val = q.val; if (q.date) r.date = q.date; r.qr = 1; } window.BeliscoPro.lastText = o.text; if (!r.val) info = 'Não consegui ler o valor: confira e preencha.'; else if (r.qr) info = '✓ Chave de acesso e CNPJ lidos pelo QR Code. '; }
     catch (e) { info = (e && e.message || 'Não consegui ler o comprovante.') + ' Preencha os dados.'; if (!isPdf(file)) { try { img = await loadImg(file); } catch (e2) { } } }
     wait.close();
     if (r.date && tr.from) { const dd = (a, b) => (Date.parse(a) - Date.parse(b)) / 864e5; if (dd(r.date, tr.from) < -7 || dd(r.date, tr.to || tr.from) > 7) info = `A data lida (${fmtD(r.date)}) está fora do período da viagem: confira. ` + info; }
@@ -326,8 +393,8 @@
   async function saveBlob(name, blob) {
     const T = window.__TAURI__ && window.__TAURI__.core;
     if (T) {
-      try { const p = await T.invoke('save_file', { name, data: Array.from(new Uint8Array(await blob.arrayBuffer())) }); if (p) say('Planilha salva em ' + p); }
-      catch (e) { say(typeof e === 'string' ? e : 'Não consegui salvar a planilha.'); }
+      try { const p = await T.invoke('save_file', { name, data: Array.from(new Uint8Array(await blob.arrayBuffer())) }); if (p) say('Arquivo salvo em ' + p); }
+      catch (e) { say(typeof e === 'string' ? e : 'Não consegui salvar o arquivo.'); }
       return;
     }
     const file = new File([blob], name, { type: blob.type });
@@ -335,12 +402,90 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   }
+  /* ---------- PDF da prestacao de contas: resumo + um comprovante por pagina ---------- */
+  const JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js';
+  let jpP = null;
+  const jspdf = () => window.jspdf ? Promise.resolve(window.jspdf) : (jpP || (jpP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = JSPDF; s.onload = () => res(window.jspdf); s.onerror = () => { jpP = null; rej(new Error('Sem internet para baixar o gerador de PDF (só na primeira vez).')); }; document.head.appendChild(s); })));
+  const PSYM = { BRL: 'R$', USD: 'US$', EUR: '€', GBP: '£' };
+  const pmoney = (v, c) => (PSYM[c] || c) + ' ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const blobUrl = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
+  async function pagesOfAtt(n, it) { // imagens (data URL JPEG + tamanho) de um comprovante
+    if (!it.att) return [];
+    const b = await getAtt(it.att, n.id); if (!b || isEncAtt(b)) return [];
+    if (b.type === 'application/pdf') {
+      const L = await pdfjs(), doc = await L.getDocument({ data: new Uint8Array(await b.arrayBuffer()) }).promise, out = [];
+      for (let i = 1; i <= Math.min(doc.numPages, 4); i++) {
+        const pg = await doc.getPage(i), vp = pg.getViewport({ scale: 1 }), v2 = pg.getViewport({ scale: Math.min(2.5, 1500 / Math.max(vp.width, vp.height)) });
+        const c = document.createElement('canvas'); c.width = Math.round(v2.width); c.height = Math.round(v2.height); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+        await pg.render({ canvasContext: x, viewport: v2 }).promise; out.push({ url: c.toDataURL('image/jpeg', 0.8), w: c.width, h: c.height });
+      }
+      return out;
+    }
+    if (!/^image\//.test(b.type || 'image/')) return [];
+    const img = await loadImg(b), j = await toJpeg(img, 1800, 0.8), im2 = await loadImg(j);
+    return [{ url: await blobUrl(j), w: im2.naturalWidth, h: im2.naturalHeight }];
+  }
+  async function pdfReport(n, onp) {
+    const { jsPDF } = await jspdf(), tr = n.trip, its = tr.items;
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' }), W = 210, H = 297, M = 15;
+    const txt = (t, x, y, o = {}) => doc.text(String(t ?? ''), x, y, o);
+    const proj = it => [it.proj ?? tr.proj, it.cc ?? tr.cc].filter(Boolean).join(' / ');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(16); txt('Prestação de contas', M, 20);
+    doc.setFontSize(12); txt(tr.name || 'Viagem', M, 28);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(90);
+    const sub = [tr.from ? 'Período: ' + fmtD(tr.from) + (tr.to ? ' a ' + fmtD(tr.to) : '') : '', tr.proj ? 'Projeto: ' + tr.proj : '', tr.cc ? 'Centro de custo: ' + tr.cc : ''].filter(Boolean).join('    ');
+    txt(sub, M, 34); txt('Gerado pelo Belisco em ' + new Date().toLocaleDateString('pt-BR'), M, 39); doc.setTextColor(0);
+    // tabela
+    const C = [{ h: 'Nº', w: 9 }, { h: 'Data', w: 19 }, { h: 'Estabelecimento', w: 62 }, { h: 'Categoria', w: 30 }, { h: 'Pagamento', w: 21 }, { h: 'Valor', w: 39, r: 1 }];
+    let y = 48;
+    const head = () => { doc.setFillColor(240, 236, 232); doc.rect(M, y - 4.5, W - 2 * M, 7, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); let x = M + 1.5; for (const c of C) { txt(c.h, c.r ? x + c.w - 3 : x, y, c.r ? { align: 'right' } : {}); x += c.w; } doc.setFont('helvetica', 'normal'); y += 6; };
+    head();
+    its.forEach((it, i) => {
+      doc.setFontSize(8.5);
+      const est = doc.splitTextToSize(it.est || '-', C[2].w - 3), extra = [it.cnpj ? 'CNPJ ' + it.cnpj : '', proj(it) !== [tr.proj, tr.cc].filter(Boolean).join(' / ') ? proj(it) : ''].filter(Boolean);
+      const h = Math.max(1, est.length) * 3.8 + extra.length * 3.4 + 2.5;
+      if (y + h > H - 20) { doc.addPage(); y = 20; head(); }
+      let x = M + 1.5; const cells = [String(i + 1), fmtD(it.date), null, it.cat || '', it.pay || '', pmoney(it.val, it.cur)];
+      C.forEach((c, k) => { if (k === 2) { txt(est, x, y); if (extra.length) { doc.setFontSize(7); doc.setTextColor(110); txt(extra, x, y + est.length * 3.8); doc.setTextColor(0); doc.setFontSize(8.5); } } else txt(doc.splitTextToSize(cells[k], c.w - 2)[0] || '', c.r ? x + c.w - 3 : x, y, c.r ? { align: 'right' } : {}); x += c.w; });
+      y += h; doc.setDrawColor(225); doc.line(M, y - 3.2, W - M, y - 3.2);
+    });
+    // totais por moeda
+    y += 3; if (y > H - 40) { doc.addPage(); y = 25; }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5);
+    for (const [c, v] of Object.entries(totals(its))) { txt('Total ' + c, W - M - 45, y, { align: 'right' }); txt(pmoney(v, c), W - M - 1.5, y, { align: 'right' }); y += 6; }
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(90); txt(`${its.length} comprovante(s). Cada moeda é somada separadamente, sem conversão.`, M, y + 2); doc.setTextColor(0);
+    // assinaturas
+    y = Math.max(y + 22, H - 40); if (y > H - 20) { doc.addPage(); y = 60; }
+    doc.setDrawColor(120); doc.line(M, y, M + 75, y); doc.line(W - M - 75, y, W - M, y); doc.setFontSize(8.5); txt('Responsável pela despesa', M, y + 4.5); txt('Aprovação', W - M - 75, y + 4.5);
+    // comprovantes
+    for (let i = 0; i < its.length; i++) {
+      const it = its[i]; if (onp) onp(i + 1, its.length);
+      let pages = []; try { pages = await pagesOfAtt(n, it); } catch (e) { }
+      const cap = `Comprovante ${i + 1} de ${its.length}  -  ${fmtD(it.date)}  -  ${it.est || ''}  -  ${pmoney(it.val, it.cur)}`;
+      if (!pages.length) { doc.addPage(); doc.setFontSize(9.5); txt(doc.splitTextToSize(cap, W - 2 * M), M, 15); doc.setTextColor(120); txt('Imagem do comprovante não disponível neste aparelho.', M, 30); doc.setTextColor(0); continue; }
+      pages.forEach((p, k) => {
+        doc.addPage(); doc.setFontSize(9.5); doc.setFont('helvetica', 'bold'); txt(doc.splitTextToSize(cap + (pages.length > 1 ? `  (página ${k + 1})` : ''), W - 2 * M), M, 13); doc.setFont('helvetica', 'normal');
+        const bw = W - 2 * M, bh = H - 22 - M, s = Math.min(bw / p.w, bh / p.h), w = p.w * s, hh = p.h * s;
+        doc.addImage(p.url, 'JPEG', M + (bw - w) / 2, 20, w, hh, undefined, 'FAST');
+      });
+    }
+    const np = doc.getNumberOfPages(); for (let i = 1; i <= np; i++) { doc.setPage(i); doc.setFontSize(7.5); doc.setTextColor(140); txt(`${tr.name || 'Viagem'}  -  página ${i} de ${np}`, W / 2, H - 7, { align: 'center' }); }
+    return doc.output('blob');
+  }
   function exportSheet(n) {
     if (!n.trip.items.length) { say('A viagem ainda não tem comprovantes.'); return; }
-    const base = (n.trip.name || 'viagem').replace(/[^\p{L}\p{N} _-]/gu, '').trim().replace(/\s+/g, '-') + '-despesas';
-    const d = askDlg(`<h3>Exportar planilha</h3><p class="pinfo">${n.trip.items.length} comprovante(s).</p><button class="btnr" id="pxl">Excel (.xlsx)</button> <button id="pcv">CSV</button> <button data-no>Cancelar</button>`, () => { });
-    d.querySelector('#pxl').onclick = () => { d.close(); saveBlob(base + '.xlsx', xlsx(n)); };
-    d.querySelector('#pcv').onclick = () => { d.close(); saveBlob(base + '.csv', new Blob([csv(n)], { type: 'text/csv;charset=utf-8' })); };
+    const base = (n.trip.name || 'viagem').replace(/[^\p{L}\p{N} _-]/gu, '').trim().replace(/\s+/g, '-');
+    const d = askDlg(`<h3>Exportar</h3><p class="pinfo">${n.trip.items.length} comprovante(s).</p><div class="cards">
+      <button class="card" id="ppdf"><b>PDF da prestação de contas</b><small>Resumo, totais por moeda, assinaturas e um comprovante por página</small></button>
+      <button class="card" id="pxl"><b>Planilha Excel (.xlsx)</b><small>Para Excel, Google Planilhas, Numbers ou o sistema da empresa</small></button>
+      <button class="card" id="pcv"><b>CSV</b><small>Texto simples separado por ponto e vírgula</small></button></div><button data-no>Cancelar</button>`, () => { });
+    d.querySelector('#ppdf').onclick = async () => {
+      d.close(); const w = askDlg('<h3>Gerando o PDF…</h3><p id="pst" class="pinfo">Preparando</p>', () => { }); const st = w.querySelector('#pst');
+      try { const b = await pdfReport(n, (i, t) => { st.textContent = `Comprovante ${i} de ${t}`; }); w.close(); await saveBlob(base + '-prestacao-de-contas.pdf', b); }
+      catch (e) { w.close(); say((e && e.message) || 'Não consegui gerar o PDF.'); }
+    };
+    d.querySelector('#pxl').onclick = () => { d.close(); saveBlob(base + '-despesas.xlsx', xlsx(n)); };
+    d.querySelector('#pcv').onclick = () => { d.close(); saveBlob(base + '-despesas.csv', new Blob([csv(n)], { type: 'text/csv;charset=utf-8' })); };
   }
 
   /* ---------- ligacao com o app ---------- */
@@ -349,7 +494,7 @@
     const tb = $('#tb'); if (!tb || $('#tripbar')) return;
     tb.insertAdjacentHTML('afterend', `<div id="tripbar"><button id="pcam" class="btnr">📷 Adicionar comprovante</button><input id="pfile" type="file" accept="image/*" capture="environment" hidden>
       <button id="pgal" title="Escolher foto já tirada ou recibo em PDF (Uber, 99, hotel…)">Foto ou PDF</button><input id="pfile2" type="file" accept="image/*,application/pdf,.pdf" multiple hidden>
-      <span class="grow"></span><button id="ptrip">Dados da viagem</button><button id="pcsv">Planilha</button></div>`);
+      <span class="grow"></span><button id="ptrip">Dados da viagem</button><button id="pcsv">Exportar</button></div>`);
   }
   document.addEventListener('click', e => {
     const n = getNote(V.note);
@@ -383,6 +528,6 @@
   .prow{display:flex;gap:8px}.prow label{flex:1;min-width:0}.pinfo{font-size:13px;color:var(--tx2)}.praw{font-size:12px;margin:6px 0}.praw pre{white-space:pre-wrap;max-height:180px;overflow:auto;background:var(--bg2);padding:6px;border-radius:6px;font-size:11px;user-select:text}.pthumb{max-height:160px;max-width:100%;border-radius:6px;display:block;margin:4px auto}`;
   document.head.appendChild(st);
 
-  window.BeliscoPro = { readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
+  window.BeliscoPro = { pdfReport, scanQrLive, readQr, parseQr, readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
   if (V.note) refresh();
 })();
