@@ -70,8 +70,8 @@ dialog h3{margin:0 0 10px}
 .att .atn{font-size:11px;color:var(--tx2);margin-bottom:4px}
 .att audio{width:100%}
 .att a.file{display:flex;align-items:center;gap:8px;color:var(--tx);text-decoration:none}
-.att a.file svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8}
-.att a.file small{margin-left:auto;color:var(--tx2)}
+.att a.file span{min-width:0;overflow-wrap:anywhere}.att a.file svg{flex:none;width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8}
+.att a.file small{white-space:nowrap;margin-left:auto;color:var(--tx2)}
 #ed a[data-note]{color:var(--r);text-decoration:none;border-bottom:1px dashed var(--r);cursor:pointer}
 #ed a[href]:not([data-note]){color:var(--r)}
 @media print{#side,#list,#tb,#meta{display:none!important}#app{display:block;height:auto}#main,#ed{display:block!important;overflow:visible!important}body{overflow:visible}}

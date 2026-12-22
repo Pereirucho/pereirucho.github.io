@@ -407,7 +407,12 @@ const serialize = () => { const c = $('#ed').cloneNode(true); c.querySelectorAll
 const fmtSize = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
 async function addAtt(kind, blob, name) {
   const id = uid(); await putAtt(id, blob, V.note);
-  cmd('insertHTML', `<div class="att" contenteditable="false" data-att="${id}" data-kind="${kind}" data-name="${esc(name)}"></div><div><br></div>`);
+  // entra depois do paragrafo onde estava o cursor; sem cursor (ao voltar do seletor de arquivos o celular perde o lugar), no fim. Nunca antes do titulo.
+  const ed = $('#ed'); if (!ed) return; const h = document.createElement('div'); h.innerHTML = `<div class="att" contenteditable="false" data-att="${id}" data-kind="${kind}" data-name="${esc(name)}"></div><div><br></div>`;
+  let b = lastRange && ed.contains(lastRange.startContainer) ? lastRange.startContainer : null; while (b && b !== ed && b.parentNode !== ed) b = b.parentNode;
+  const fim = h.lastChild, vazio = x => x && x.nodeType === 1 && /^(DIV|P)$/.test(x.tagName) && !x.className && !x.textContent.trim() && !x.querySelector('img,.att'), nos = [...h.childNodes];
+  if (b && b !== ed) { b.after(...nos); if (vazio(b)) b.remove(); } else { if (vazio(ed.lastChild)) ed.lastChild.remove(); ed.append(...nos); }
+  const g = document.createRange(); g.setStart(fim, 0); lastRange = g; touch();
   await hydrate();
 }
 async function hydrate() {
@@ -568,7 +573,7 @@ async function summarize() {
   const n = getNote(V.note), ed = $('#ed'); if (!n || !ed) return;
   const sel = getSelection().toString().trim();
   let text = sel || textOf(serialize()).replace(/\n{2,}/g, '\n').trim(); let cut = false; if (text.length > 150000) { text = text.slice(0, 150000); cut = true; }
-  if (text.length < 40) return say('A nota está curta demais. Escreva ou grave a reunião antes de resumir.');
+  if (text.length < 40) return say(ed.querySelector('.att') ? 'O resumo com IA lê só o texto escrito na nota. Os arquivos anexados não são lidos.' : 'A nota está curta demais. Escreva ou grave a reunião antes de resumir.');
   const cfg = (await kvGet('ai')) || {};
   const d = askDlg(`<h3>Resumir com IA</h3><p>${sel ? 'Será resumido o trecho selecionado' : 'Será resumida a nota inteira'} (${text.length.toLocaleString('pt-BR')} caracteres${cut ? ', cortado no limite' : ''}). O texto só sai do computador se você escolher a chave de API (Anthropic).</p>
     <p id="ast" style="color:var(--tx2)">${cfg.key || ollamaOk(cfg) ? '' : (nanoSupported() ? 'Sem chave de API, use o resumo no navegador (grátis) ou copie o pedido.' : 'Este navegador não tem IA embutida (só Chrome/Edge 138+ no computador). Configure uma chave de API ou copie o pedido e cole em qualquer assistente de IA.')}</p>
