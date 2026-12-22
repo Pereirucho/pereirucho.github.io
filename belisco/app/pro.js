@@ -158,14 +158,43 @@
   /* ---------- a viagem dentro da nota ---------- */
   const tripOf = n => n && n.trip;
   const totals = items => { const t = {}; for (const it of items) t[it.cur] = Math.round(((t[it.cur] || 0) + (+it.val || 0)) * 100) / 100; return t; };
+  const r2 = v => Math.round(v * 100) / 100;
+  // gasto por categoria, separado por moeda: [{ cur, tot, cats: [[categoria, valor]] }]
+  function porCat(items) {
+    const m = new Map(); for (const it of items) { const c = it.cur || 'BRL', k = it.cat || 'Outros'; if (!m.has(c)) m.set(c, new Map()); const x = m.get(c); x.set(k, r2((x.get(k) || 0) + (+it.val || 0))); }
+    return [...m].map(([cur, x]) => ({ cur, tot: r2([...x.values()].reduce((a, b) => a + b, 0)), cats: [...x].sort((a, b) => b[1] - a[1]) }));
+  }
+  /* Limites: tr.lim = { cur, c: { categoria: { v, per } } }, per = 'dia', 'noite' (hospedagem) ou 'viagem'.
+     So valem para gastos na moeda do limite: nada e convertido. Hospedagem por diaria compara com limite x numero de noites, porque um recibo costuma cobrir varias. */
+  const noites = tr => { const d = tr.from && tr.to ? Math.round((Date.parse(tr.to) - Date.parse(tr.from)) / 864e5) : 0; return d > 0 ? d : 1; };
+  const limDe = (tr, cat) => { const l = tr.lim && tr.lim.c && tr.lim.c[cat], v = l ? +l.v : 0; return v > 0 ? { v, per: ['dia', 'noite', 'viagem'].includes(l.per) ? l.per : 'dia', cur: tr.lim.cur || 'BRL' } : null; };
+  const PER = { dia: 'por dia', noite: 'por diária', viagem: 'na viagem' };
+  function excessos(tr, items = tr.items || []) {
+    const out = [];
+    for (const cat of CATS) {
+      const l = limDe(tr, cat); if (!l) continue; const its = items.filter(i => (i.cat || 'Outros') === cat && (i.cur || 'BRL') === l.cur), g = new Map();
+      for (const i of its) { const k = l.per === 'dia' ? i.date || '' : '*'; if (!g.has(k)) g.set(k, []); g.get(k).push(i); }
+      const teto = l.per === 'noite' ? r2(l.v * noites(tr)) : l.v;
+      for (const [k, a] of [...g].sort((x, y) => x[0].localeCompare(y[0]))) { const sum = r2(a.reduce((t, i) => t + (+i.val || 0), 0)); if (sum > teto) out.push({ cat, per: l.per, day: k === '*' ? '' : k, sum, teto, exc: r2(sum - teto), cur: l.cur, ids: a.map(i => i.id), just: [...new Set(a.map(i => i.just).filter(Boolean))].join(' / ') }); }
+    }
+    return out;
+  }
+  const exTxt = (x, tr, m = money) => `${x.cat}${x.per === 'dia' ? (x.day ? ' em ' + fmtD(x.day) : ' sem data') : x.per === 'noite' ? ` (${noites(tr)} ${noites(tr) === 1 ? 'diária' : 'diárias'})` : ''}: ${m(x.sum, x.cur)}, limite ${m(x.teto, x.cur)}, ${m(x.exc, x.cur)} acima`;
+  function resumoHtml(tr, ex) {
+    const its = tr.items || []; if (!its.length) return '';
+    const blocos = porCat(its).map(b => `<table class="tripc"><thead><tr><th>Por categoria (${esc(b.cur)})</th><th class="num">Gasto</th><th class="num">%</th><th>Limite</th></tr></thead><tbody>` + b.cats.map(([c, v]) => {
+      const l = limDe(tr, c), vale = l && l.cur === b.cur, passou = vale && ex.some(x => x.cat === c);
+      return `<tr${passou ? ' class="over"' : ''}><td>${esc(c)}</td><td class="num">${money(v, b.cur)}</td><td class="num">${b.tot ? Math.round(v / b.tot * 100) : 0}%</td><td>${vale ? money(l.v, l.cur) + ' ' + PER[l.per] + (passou ? ' ⚠' : ' ✓') : '—'}</td></tr>`; }).join('') + '</tbody></table>').join('');
+    return blocos + (ex.length ? `<div class="trip-ex"><b>Acima do limite</b>${ex.map(x => `<div>⚠ ${esc(exTxt(x, tr))}${x.just ? `<br><small>Justificativa: ${esc(x.just)}</small>` : '<br><small>Sem justificativa. Toque na linha do gasto para escrever.</small>'}</div>`).join('')}</div>` : '');
+  }
   function tripHtml(n) {
-    const tr = n.trip, its = tr.items || [];
+    const tr = n.trip, its = tr.items || [], ex = excessos(tr), fora = new Set(ex.flatMap(x => x.ids));
     const head = [tr.from || tr.to ? `${fmtD(tr.from)}${tr.to ? ' a ' + fmtD(tr.to) : ''}` : '', tr.proj ? 'Projeto: ' + esc(tr.proj) : '', tr.cc ? 'Centro de custo: ' + esc(tr.cc) : ''].filter(Boolean).join(' · ');
-    const rows = its.map((it, i) => `<tr data-item="${it.id}"><td>${i + 1}</td><td>${fmtD(it.date)}</td><td>${esc(it.est || '—')}<small class="mcat"><br>${esc(it.cat)}${it.pay ? ' · ' + esc(it.pay) : ''}</small>${(it.proj && it.proj !== tr.proj) || (it.cc && it.cc !== tr.cc) ? `<br><small>${esc([it.proj, it.cc].filter(Boolean).join(' · '))}</small>` : ''}</td><td>${esc(it.cat)}</td><td>${esc(it.pay || '')}</td><td class="num">${money(it.val, it.cur)}</td></tr>`).join('');
+    const rows = its.map((it, i) => `<tr data-item="${it.id}"${fora.has(it.id) ? ' class="over"' : ''}><td>${i + 1}</td><td>${fmtD(it.date)}</td><td>${esc(it.est || '—')}<small class="mcat"><br>${esc(it.cat)}${it.pay ? ' · ' + esc(it.pay) : ''}</small>${(it.proj && it.proj !== tr.proj) || (it.cc && it.cc !== tr.cc) ? `<br><small>${esc([it.proj, it.cc].filter(Boolean).join(' · '))}</small>` : ''}</td><td>${esc(it.cat)}</td><td>${esc(it.pay || '')}</td><td class="num">${fora.has(it.id) ? '⚠ ' : ''}${money(it.val, it.cur)}</td></tr>`).join('');
     const tot = Object.entries(totals(its)).map(([c, v]) => `<div>Total ${esc(c)} <b>${money(v, c)}</b></div>`).join('');
     return `<div class="trip" contenteditable="false" data-trip="1"><div class="trip-h">${head || '&nbsp;'}</div>`
       + `<table class="tript"><thead><tr><th>Nº</th><th>Data</th><th>Estabelecimento</th><th>Categoria</th><th>Pagamento</th><th class="num">Valor</th></tr></thead><tbody>`
-      + (rows || '<tr><td colspan="6" class="vazio">Nenhum comprovante ainda. Toque em “Adicionar comprovante”.</td></tr>') + '</tbody></table>' + (tot ? `<div class="trip-tot">${tot}</div>` : '')
+      + (rows || '<tr><td colspan="6" class="vazio">Nenhum comprovante ainda. Toque em “Adicionar comprovante”.</td></tr>') + '</tbody></table>' + (tot ? `<div class="trip-tot">${tot}</div>` : '') + resumoHtml(tr, ex)
       + '<div class="trip-dica">Toque numa linha para corrigir ou apagar.</div></div>';
   }
   // refaz a tabela na nota aberta (o resto da nota, que a pessoa escreve, fica como esta)
@@ -195,6 +224,7 @@
   async function newTrip() {
     const tr = await tripDlg({ from: today(), cur: 'BRL' }, 'Nova viagem'); if (!tr) return null;
     let fo = S.folders.find(f => f.name === FOLDER); if (!fo) { fo = { id: uid(), name: FOLDER, parent: null }; S.folders.push(fo); }
+    const pad = await kvGet(LIMK).catch(() => null); if (pad && pad.c && pad.cur === tr.cur) tr.lim = JSON.parse(JSON.stringify(pad)); // limites da empresa valem para as proximas viagens
     const n = makeNote('', fo.id, { trip: { ...tr, items: [] } });
     n.html = `<h1>${esc(tr.name)}</h1>` + tripHtml(n) + '<h3>Comprovantes</h3><div class="trip-rec" contenteditable="false"></div><div><br></div>';
     persist(); openNote(n); return n;
@@ -202,6 +232,22 @@
   async function editTrip(n) {
     const tr = await tripDlg(n.trip, 'Dados da viagem'); if (!tr) return;
     Object.assign(n.trip, tr); redraw(n);
+  }
+
+  const LIMK = 'pro-lim';
+  function limDlg(n) {
+    const tr = n.trip, L = tr.lim || { cur: tr.cur || 'BRL', c: {} };
+    const d = askDlg(`<h3>Limites por categoria</h3><p class="pinfo">Deixe em branco o que não tem limite. Ao passar, o Belisco avisa e pede uma justificativa, mas não impede o lançamento.</p><div class="pform">
+      <label>Moeda dos limites<select id="lcur">${opts(CURS, L.cur || tr.cur || 'BRL')}</select></label>
+      ${CATS.map((c, i) => { const x = L.c && L.c[c] || {}, hosp = c === 'Hospedagem', per = x.per || (hosp ? 'noite' : 'dia'); return `<div class="prow"><label>${esc(c)}<input id="lv${i}" inputmode="decimal" placeholder="sem limite" value="${+x.v ? (+x.v).toFixed(2).replace('.', ',') : ''}"></label><label>&nbsp;<select id="lp${i}" aria-label="Período do limite de ${esc(c)}">${(hosp ? ['noite', 'viagem'] : ['dia', 'viagem']).map(p => `<option value="${p}"${p === per ? ' selected' : ''}>${PER[p]}</option>`).join('')}</select></label></div>`; }).join('')}
+      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="lpad" checked style="width:auto"> Usar também nas próximas viagens</label></div>
+      <p class="pinfo">Gastos em outra moeda não entram na conta do limite.</p>
+      <button class="btnr" data-ok>Salvar</button> <button data-no>Cancelar</button>`, x => {
+      const c = {}; CATS.forEach((k, i) => { const v = num(x.querySelector('#lv' + i).value); if (v > 0) c[k] = { v, per: x.querySelector('#lp' + i).value }; });
+      const lim = { cur: x.querySelector('#lcur').value, c }; if (Object.keys(c).length) tr.lim = lim; else delete tr.lim;
+      if (x.querySelector('#lpad').checked) (tr.lim ? kvSet(LIMK, lim) : kvDel(LIMK)).catch(() => { }); redraw(n);
+    });
+    return d;
   }
 
   // janela de confirmacao de um comprovante
@@ -214,18 +260,25 @@
         <label>Estabelecimento<input id="ie" value="${esc(it.est || '')}"></label>
         <div class="prow"><label>Categoria<select id="ic">${opts(CATS, it.cat || 'Outros')}</select></label><label>Pagamento<select id="ip"><option></option>${opts(PAYS, it.pay || '')}</select></label></div>
         ${it.raw ? `<details class="praw"><summary>Ver o texto que o Belisco leu</summary><pre>${esc(it.raw)}</pre></details>` : ''}<div class="prow"><label>CNPJ<input id="ij" value="${esc(it.cnpj || '')}"></label>${it.key ? '' : '<button id="iqr" type="button" title="Aponte a câmera para o QR Code da nota" style="align-self:end;margin:6px 0">Ler QR Code</button>'}</div>
-        <div class="prow"><label>Projeto<input id="ipj" value="${esc(it.proj ?? tr.proj ?? '')}"></label><label>Centro de custo<input id="icc" value="${esc(it.cc ?? tr.cc ?? '')}"></label></div></div>
+        <div class="prow"><label>Projeto<input id="ipj" value="${esc(it.proj ?? tr.proj ?? '')}"></label><label>Centro de custo<input id="icc" value="${esc(it.cc ?? tr.cc ?? '')}"></label></div>
+        <div id="iex" class="trip-ex" role="status" hidden></div><label id="ijl" hidden>Justificativa<input id="ijt" maxlength="300" value="${esc(it.just || '')}" placeholder="ex.: jantar com o cliente"></label></div>
         <button class="btnr" data-ok>${it.id ? 'Salvar' : 'Lançar'}</button> <button data-no>Cancelar</button>${it.id ? ' <button id="idel" style="color:var(--err)">Apagar</button>' : ''}`, x => {
         const v = num(x.querySelector('#iv').value);
         out = { ...it, date: x.querySelector('#id').value, val: v, cur: x.querySelector('#im').value, est: x.querySelector('#ie').value.trim(), cat: x.querySelector('#ic').value,
-          pay: x.querySelector('#ip').value, cnpj: x.querySelector('#ij').value.trim(), proj: x.querySelector('#ipj').value.trim(), cc: x.querySelector('#icc').value.trim(), key: qkey };
-        delete out.thumb; delete out.raw; delete out.qr; delete out.cnt;
+          pay: x.querySelector('#ip').value, cnpj: x.querySelector('#ij').value.trim(), proj: x.querySelector('#ipj').value.trim(), cc: x.querySelector('#icc').value.trim(), key: qkey, just: x.querySelector('#ijt').value.trim() };
+        if (!out.just) delete out.just; delete out.thumb; delete out.raw; delete out.qr; delete out.cnt;
       });
+      const conf = () => { // avisa enquanto a pessoa confere, ja contando este gasto
+        const eu = { id: it.id || '*novo', date: d.querySelector('#id').value, val: num(d.querySelector('#iv').value), cur: d.querySelector('#im').value, cat: d.querySelector('#ic').value };
+        const x = excessos(tr, [...tr.items.filter(i => i.id !== it.id), eu]).find(e => e.ids.includes(eu.id)), box = d.querySelector('#iex');
+        box.hidden = !x; box.textContent = x ? '⚠ ' + exTxt(x, tr) + '.' : ''; d.querySelector('#ijl').hidden = !x && !d.querySelector('#ijt').value;
+      };
+      ['#id', '#iv', '#im', '#ic'].forEach(q => { d.querySelector(q).addEventListener('input', conf); d.querySelector(q).addEventListener('change', conf); }); conf();
       const b = d.querySelector('#idel'); if (b) b.onclick = () => { del = true; d.close(); };
       const qb = d.querySelector('#iqr'); if (qb) qb.onclick = async () => {
         const q = parseQr(await scanQrLive()); if (!q) return;
         qkey = q.key; if (q.cnpj) d.querySelector('#ij').value = q.cnpj; if (q.date) d.querySelector('#id').value = q.date; if (q.val) d.querySelector('#iv').value = q.val.toFixed(2).replace('.', ',');
-        qb.textContent = '✓ QR Code lido'; qb.disabled = true;
+        qb.textContent = '✓ QR Code lido'; qb.disabled = true; conf();
       };
       d.addEventListener('close', () => res(del ? 'del' : out));
     });
@@ -473,8 +526,8 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
   }
 
   /* ---------- planilha: Excel (.xlsx) de verdade, abre no Excel, Google Planilhas, Numbers e LibreOffice ---------- */
-  const HEAD = ['Viagem', 'Ida', 'Volta', 'Projeto', 'Centro de custo', 'Data', 'Estabelecimento', 'CNPJ', 'Categoria', 'Pagamento', 'Moeda', 'Valor', 'Chave NFC-e'];
-  const rowsOf = n => { const tr = n.trip; return tr.items.map(it => [tr.name, tr.from, tr.to, it.proj ?? tr.proj, it.cc ?? tr.cc, it.date, it.est, it.cnpj, it.cat, it.pay, it.cur, +it.val || 0, it.key || '']); };
+  const HEAD = ['Viagem', 'Ida', 'Volta', 'Projeto', 'Centro de custo', 'Data', 'Estabelecimento', 'CNPJ', 'Categoria', 'Pagamento', 'Moeda', 'Valor', 'Chave NFC-e', 'Justificativa'];
+  const rowsOf = n => { const tr = n.trip; return tr.items.map(it => [tr.name, tr.from, tr.to, it.proj ?? tr.proj, it.cc ?? tr.cc, it.date, it.est, it.cnpj, it.cat, it.pay, it.cur, +it.val || 0, it.key || '', it.just || '']); };
   function csv(n) {
     const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
     const rows = [HEAD, ...rowsOf(n).map(r => r.map((v, i) => [1, 2, 5].includes(i) ? fmtD(v) : i === 11 ? v.toFixed(2).replace('.', ',') : v))];
@@ -515,16 +568,23 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
     for (const [c, v] of Object.entries(totals(tr.items))) {
       x += `<row r="${R}">` + cell(R, 10, 'Total ' + c, 1) + cell(R, 11, { f: `SUMIF(K2:K${last},"${c}",L2:L${last})`, v }) + '</row>'; R++;
     }
-    const W = [22, 11, 11, 16, 16, 11, 34, 20, 16, 12, 8, 13, 48];
-    const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${W.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${x}</sheetData><autoFilter ref="A1:M${last}"/></worksheet>`;
+    const W = [22, 11, 11, 16, 16, 11, 34, 20, 16, 12, 8, 13, 48, 40];
+    const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${W.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${x}</sheetData><autoFilter ref="A1:N${last}"/></worksheet>`;
     const styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="5"><xf/><xf fontId="1" applyFont="1"/><xf numFmtId="4" applyNumberFormat="1"/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="4" fontId="1" applyNumberFormat="1" applyFont="1"/></cellXfs></styleSheet>';
     const sname = xe((tr.name || 'Viagem').replace(/[\[\]:*?\/\\]/g, ' ').slice(0, 31));
+    // 2a aba: gasto por categoria (com formulas) e o que passou do limite
+    const q1 = `'${(tr.name || 'Viagem').replace(/[\[\]:*?\/\\]/g, ' ').slice(0, 31).replace(/'/g, "''")}'!`, ex = excessos(tr); let y = '<row r="1">' + ['Categoria', 'Moeda', 'Gasto', 'Limite', 'Período do limite', 'Acima do limite'].map((h, i) => cell(1, i, h, 1)).join('') + '</row>', Y = 2;
+    for (const b of porCat(tr.items)) for (const [c, v] of b.cats) { const l = limDe(tr, c), vale = l && l.cur === b.cur; y += `<row r="${Y}">` + cell(Y, 0, c) + cell(Y, 1, b.cur) + cell(Y, 2, { f: `SUMIFS(${q1}L2:L${last},${q1}I2:I${last},A${Y},${q1}K2:K${last},B${Y})`, v }, 2) + (vale ? cell(Y, 3, l.v) + cell(Y, 4, PER[l.per]) + cell(Y, 5, r2(ex.filter(x => x.cat === c).reduce((t, x) => t + x.exc, 0))) : '') + '</row>'; Y++; }
+    if (ex.length) { Y++; y += `<row r="${Y}">` + ['Acima do limite', 'Moeda', 'Gasto', 'Limite', 'Data', 'Acima', 'Justificativa'].map((h, i) => cell(Y, i, h, 1)).join('') + '</row>'; Y++;
+      for (const x of ex) { const sd = serial(x.day); y += `<row r="${Y}">` + cell(Y, 0, x.cat) + cell(Y, 1, x.cur) + cell(Y, 2, x.sum) + cell(Y, 3, x.teto) + (sd == null ? cell(Y, 4, x.per === 'dia' ? 'sem data' : 'viagem toda') : cell(Y, 4, sd, 3)) + cell(Y, 5, x.exc) + cell(Y, 6, x.just) + '</row>'; Y++; } }
+    const sheet2 = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>${[26, 8, 13, 13, 18, 16, 44].map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${y}</sheetData></worksheet>`;
+    const s2name = sname === 'Resumo' ? 'Resumo por categoria' : 'Resumo';
     return zip([
-      ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+      ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
       ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
-      ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${sname}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${sname.replace(/'/g, "''")}'!$A$1:$M$${last}</definedName></definedNames></workbook>`],
-      ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
-      ['xl/worksheets/sheet1.xml', sheet], ['xl/styles.xml', styles]]);
+      ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${sname}" sheetId="1" r:id="rId1"/><sheet name="${s2name}" sheetId="2" r:id="rId3"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${sname.replace(/'/g, "''")}'!$A$1:$N$${last}</definedName></definedNames></workbook>`],
+      ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>'],
+      ['xl/worksheets/sheet1.xml', sheet], ['xl/worksheets/sheet2.xml', sheet2], ['xl/styles.xml', styles]]);
   }
   // salva o arquivo: no app de computador pelo dialogo "Salvar como"; no navegador, download (ou compartilhar, no celular)
   async function saveBlob(name, blob) {
@@ -591,6 +651,16 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
     doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5);
     for (const [c, v] of Object.entries(totals(its))) { txt('Total ' + c, W - M - 45, y, { align: 'right' }); txt(pmoney(v, c), W - M - 1.5, y, { align: 'right' }); y += 6; }
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(90); txt(`${its.length} comprovante(s). Cada moeda é somada separadamente, sem conversão.`, M, y + 2); doc.setTextColor(0);
+    // resumo por categoria e limites
+    y += 10; const cabe = h => { if (y + h > H - 20) { doc.addPage(); y = 22; } }, ex = excessos(tr);
+    for (const b of porCat(its)) {
+      cabe(14); doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); txt('Gasto por categoria (' + b.cur + ')', M, y); txt('Limite', M + 118, y); y += 5.5; doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+      for (const [c, v] of b.cats) { cabe(6); const l = limDe(tr, c); txt(c, M, y); txt(pmoney(v, b.cur), M + 88, y, { align: 'right' }); txt((b.tot ? Math.round(v / b.tot * 100) : 0) + '%', M + 104, y, { align: 'right' }); txt(l && l.cur === b.cur ? pmoney(l.v, l.cur) + ' ' + PER[l.per] + (ex.some(x => x.cat === c) ? ' (ultrapassado)' : '') : '-', M + 118, y); y += 4.8; } y += 3;
+    }
+    if (ex.length) {
+      cabe(14); doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); txt('Acima do limite', M, y); y += 5.5; doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+      for (const x of ex) { const a = doc.splitTextToSize(exTxt(x, tr, pmoney), W - 2 * M), j = doc.splitTextToSize('Justificativa: ' + (x.just || 'não informada'), W - 2 * M - 4); cabe((a.length + j.length) * 4.2 + 2); txt(a, M, y); y += a.length * 4.2; doc.setTextColor(90); txt(j, M + 4, y); doc.setTextColor(0); y += j.length * 4.2 + 2; }
+    }
     // assinaturas
     y = Math.max(y + 22, H - 40); if (y > H - 20) { doc.addPage(); y = 60; }
     doc.setDrawColor(120); doc.line(M, y, M + 75, y); doc.line(W - M - 75, y, W - M, y); doc.setFontSize(8.5); txt('Responsável pela despesa', M, y + 4.5); txt('Aprovação', W - M - 75, y + 4.5);
@@ -631,8 +701,10 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
     const tb = $('#tb'); if (!tb || $('#tripbar')) return;
     tb.insertAdjacentHTML('afterend', `<div id="tripbar"><button id="pcam" class="btnr">📷 Adicionar comprovante</button>${matchMedia('(pointer:coarse)').matches ? '<input id="pfile" type="file" accept="image/*" capture="environment" hidden>' : '<input id="pfile" type="file" accept="image/*,application/pdf,.pdf" multiple hidden>'}
       <button id="pgal" title="Escolher foto já tirada ou recibo em PDF (Uber, 99, hotel…)">Foto ou PDF</button><input id="pfile2" type="file" accept="image/*,application/pdf,.pdf" multiple hidden>
-      <span class="grow"></span><button id="pia" title="Ler os comprovantes com IA (opcional)">Conectar IA</button><button id="ptrip">Dados da viagem</button><button id="pcsv">Exportar</button></div>`);
+      <span class="grow"></span><button id="pia" title="Ler os comprovantes com IA (opcional)">Conectar IA</button><button id="ptrip">Dados da viagem</button><button id="plim">Limites</button><button id="pcsv">Exportar</button></div>`);
     refreshBar();
+    // viagem feita numa versao antiga: mostra o resumo ja, sem marcar a nota como alterada
+    const b = $('#ed .trip'); if (b && (n.trip.items || []).length && !b.querySelector('.tripc')) b.outerHTML = tripHtml(n);
   }
   document.addEventListener('click', e => {
     const n = getNote(V.note);
@@ -641,7 +713,7 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
     const b = e.target.closest('#tripbar button');
     if (b) {
       if (b.id === 'pcam') $('#pfile').click(); else if (b.id === 'pgal') $('#pfile2').click();
-      else if (b.id === 'ptrip') editTrip(n); else if (b.id === 'pia') aiDlg(); else if (b.id === 'pcsv') exportSheet(n);
+      else if (b.id === 'ptrip') editTrip(n); else if (b.id === 'plim') limDlg(n); else if (b.id === 'pia') aiDlg(); else if (b.id === 'pcsv') exportSheet(n);
       return;
     }
     const row = e.target.closest('#ed .trip tr[data-item]'); if (row) { editItem(n, row.dataset.item); return; }
@@ -667,7 +739,8 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
   function addNewButton() { const sb = $('#sb'); if (sb && !$('#pnew')) $('#new').insertAdjacentHTML('beforebegin', '<button id="pnew" title="Nova viagem (Belisco Pro)">✈</button>'); }
   addNewButton();
   const st = document.createElement('style');
-  st.textContent = `#tripbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--bd)}#tripbar button{padding:6px 10px;border-radius:8px}#cgo:disabled{opacity:.4;cursor:not-allowed}#tripbar #pia.iaon{color:var(--ac,#D7263D);font-weight:600}
+  st.textContent = `.pform [hidden]{display:none!important}.tripc{width:100%;border-collapse:collapse;font-size:13px;margin-top:14px}.tripc th,.tripc td{border-bottom:1px solid var(--bd);padding:5px 6px;text-align:left}.tripc th{font-size:11px;color:var(--tx2);font-weight:600}.tripc .num,.tripc th.num{text-align:right;white-space:nowrap}.trip tr.over td{background:color-mix(in srgb,var(--err) 9%,transparent)}.trip-ex{margin-top:10px;padding:8px 10px;border:1px solid var(--err);border-radius:8px;font-size:13px}.trip-ex div{margin-top:6px}.trip-ex small{color:var(--tx2)}
+  #tripbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--bd)}#tripbar button{padding:6px 10px;border-radius:8px}#cgo:disabled{opacity:.4;cursor:not-allowed}#tripbar #pia.iaon{color:var(--ac,#D7263D);font-weight:600}
   .trip{margin:6px 0 14px;user-select:none;overflow-x:auto}@media(max-width:600px){.tript th:nth-child(4),.tript td:nth-child(4),.tript th:nth-child(5),.tript td:nth-child(5),.tript th:first-child,.tript td:first-child{display:none}.tript{font-size:12px}#tripbar button{padding:5px 8px}}.trip-h{font-size:12px;color:var(--tx2);margin-bottom:6px}.tript{width:100%;border-collapse:collapse;font-size:13px}
   .tript th,.tript td{border-bottom:1px solid var(--bd);padding:6px 6px;text-align:left;vertical-align:top}.tript th{font-size:11px;color:var(--tx2);font-weight:600}
   .tript .num{text-align:right;white-space:nowrap}.tript tr[data-item]{cursor:pointer}.tript tr[data-item]:hover td{background:var(--bg2)}.trip-tot{text-align:right;margin-top:6px;font-size:14px}.trip-tot b{margin-left:8px}
@@ -677,6 +750,6 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
   .prow{display:flex;gap:8px}.prow label{flex:1;min-width:0}.pinfo{font-size:13px;color:var(--tx2)}.praw{font-size:12px;margin:6px 0}.praw pre{white-space:pre-wrap;max-height:180px;overflow:auto;background:var(--bg2);padding:6px;border-radius:6px;font-size:11px;user-select:text}.pthumb{max-height:160px;max-width:100%;border-radius:6px;display:block;margin:4px auto}`;
   document.head.appendChild(st);
 
-  window.BeliscoPro = { newTrip, addMany, part, aiJson, aiDlg, pdfReport, scanQrLive, readQr, parseQr, readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
+  window.BeliscoPro = { excessos, porCat, limDlg, newTrip, addMany, part, aiJson, aiDlg, pdfReport, scanQrLive, readQr, parseQr, readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
   if (V.note) refresh();
 })();

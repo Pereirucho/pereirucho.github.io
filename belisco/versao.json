@@ -1,7 +1,8 @@
 {
- "versao": "0.7.1",
+ "versao": "0.8.0",
  "novidades": [
-  "Aviso quando sai uma versão nova, com o que mudou.",
-  "Número da versão visível em \"Sincronização e dados\"."
+  "Belisco Pro: gasto por categoria em cada viagem.",
+  "Belisco Pro: limites por categoria (por dia, por diária ou na viagem), com aviso e justificativa.",
+  "O PDF e a planilha trazem o resumo, o que passou do limite e as justificativas."
  ]
 }

@@ -3,6 +3,7 @@
    Na Framboesa OS olha o repositorio do sistema, porque la quem atualiza e o "Atualizacoes".
    Web: ja abre sempre na ultima versao; aqui so mostra o que mudou. Mudou a versao? Acrescente em NOVIDADES (o build-site.js gera o versao.json daqui). */
 const NOVIDADES = {
+  '0.8.0': ['Belisco Pro: gasto por categoria em cada viagem.', 'Belisco Pro: limites por categoria (por dia, por diária ou na viagem), com aviso e justificativa.', 'O PDF e a planilha trazem o resumo, o que passou do limite e as justificativas.'],
   '0.7.1': ['Aviso quando sai uma versão nova, com o que mudou.', 'Número da versão visível em "Sincronização e dados".'],
   '0.7.0': ['Cópias de segurança automáticas, com restauração.', 'Compartilhar direto de outros apps (Android).', 'Abre sem internet já depois da primeira visita.'],
 };
