@@ -10,7 +10,6 @@
   const SYM = { BRL: 'R$', USD: 'US$', EUR: '€', GBP: '£', ARS: 'AR$', CLP: 'CLP$', UYU: 'UY$', PYG: '₲', MXN: 'MX$', CAD: 'CA$', JPY: '¥', CHF: 'CHF' };
   const FOLDER = 'Viagens';
   const TESS = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
-  const LANG = 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/por@1.0.0/4.0.0_best_int';
 
   const money = (v, c) => (SYM[c] || c || '') + ' ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const fmtD = iso => iso ? iso.split('-').reverse().join('/') : '';
@@ -128,10 +127,31 @@
     if (window.Tesseract) return Promise.resolve(window.Tesseract);
     return tessP || (tessP = new Promise((res, rej) => { const s = document.createElement('script'); s.integrity = 'sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F'; s.crossOrigin = 'anonymous'; s.src = TESS; s.onload = () => res(window.Tesseract); s.onerror = () => { tessP = null; rej(new Error('Sem internet para baixar o leitor de comprovantes (só na primeira vez).')); }; document.head.appendChild(s); }));
   }
+  // Pecas internas do leitor (motor e dicionario): baixadas uma vez, conferidas por codigo de verificacao e guardadas no aparelho.
+  const PARTS = {
+    worker: ['https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js', 'sha384-zxn+VqofFzXpH99dUb3fa4ywoSBQJPy6/6oEaJHPlblZXr53a0g1Jl6720vgSzB7'],
+    core: ['https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1/tesseract-core-simd-lstm.wasm.js', 'sha384-YM1G+zaWYy9VSRP2C101LCgzh7n3Hqb6OEm9qDoZYgCADsni3nnECskC3WialQB7'],
+    por: ['https://cdn.jsdelivr.net/npm/@tesseract.js-data/por@1.0.0/4.0.0_best_int/por.traineddata.gz', 'sha384-fDtjXOEob1dnHcW3hSxsDN2+czn9VHAxEfcnrS40nbiC/TTRxQtjQaQWCD2Uq/oG'],
+  };
+  async function part(n) {
+    const [url, sri] = PARTS[n], k = 'lib:' + n;
+    const okh = async b => { const h = new Uint8Array(await crypto.subtle.digest('SHA-384', b)); return 'sha384-' + btoa(String.fromCharCode(...h)) === sri; };
+    const have = await kvGet(k).catch(() => null); if (have && await okh(have)) return have;
+    let b; try { b = await (await fetch(url)).arrayBuffer(); } catch (e) { throw new Error('Sem internet para baixar o leitor de comprovantes (só na primeira vez).'); }
+    if (!await okh(b)) throw new Error('O leitor de comprovantes baixado não confere com o original. Por segurança, não foi usado.');
+    await kvSet(k, b); return b;
+  }
   let worker = null;
   async function ocr(canvas, onp) {
     const T = await tess();
-    if (!worker) worker = await T.createWorker('por', 1, { langPath: LANG, logger: m => { if (onp && m.status === 'recognizing text') onp(Math.round(m.progress * 100)); } });
+    if (!worker) {
+      const [w, c, por] = await Promise.all([part('worker'), part('core'), part('por')]);
+      const js = b => URL.createObjectURL(new Blob([b], { type: 'text/javascript' }));
+      // entrega o dicionario ja conferido pelo "cache" do proprio leitor (passar os dados direto falha nesta versao do Tesseract)
+      await new Promise((res, rej) => { const o = indexedDB.open('keyval-store'); o.onupgradeneeded = () => o.result.createObjectStore('keyval'); o.onerror = () => rej(o.error);
+        o.onsuccess = () => { const t = o.result.transaction('keyval', 'readwrite'); t.objectStore('keyval').put(new Uint8Array(por), './por.traineddata'); t.oncomplete = () => { o.result.close(); res(); }; t.onerror = () => rej(t.error); }; });
+      worker = await T.createWorker('por', 1, { workerPath: js(w), workerBlobURL: false, corePath: js(c) + '#core.js', cacheMethod: 'readOnly', logger: m => { if (onp && m.status === 'recognizing text') onp(Math.round(m.progress * 100)); } });
+    }
     const { data } = await worker.recognize(canvas); return data.text || '';
   }
 
@@ -657,6 +677,6 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
   .prow{display:flex;gap:8px}.prow label{flex:1;min-width:0}.pinfo{font-size:13px;color:var(--tx2)}.praw{font-size:12px;margin:6px 0}.praw pre{white-space:pre-wrap;max-height:180px;overflow:auto;background:var(--bg2);padding:6px;border-radius:6px;font-size:11px;user-select:text}.pthumb{max-height:160px;max-width:100%;border-radius:6px;display:block;margin:4px auto}`;
   document.head.appendChild(st);
 
-  window.BeliscoPro = { aiJson, aiDlg, pdfReport, scanQrLive, readQr, parseQr, readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
+  window.BeliscoPro = { part, aiJson, aiDlg, pdfReport, scanQrLive, readQr, parseQr, readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
   if (V.note) refresh();
 })();

@@ -1,0 +1,4 @@
+Contact: mailto:jgapplay@gmail.com
+Expires: 2027-12-20T00:00:00.000Z
+Preferred-Languages: pt, en
+Policy: https://pereirucho.github.io/belisco/seguranca.html

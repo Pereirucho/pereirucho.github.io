@@ -99,11 +99,11 @@ function appearance() {
 }
 /* ---------------- armazenamento (adaptador local; Drive/OneDrive entram na fase 2) ---------------- */
 const idb = () => new Promise((res, rej) => { const r = indexedDB.open('fos-notas', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-async function kvGet(k) {
+async function kvGet0(k) {
   try { const db = await idb(); return await new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); }
   catch (e) { try { const v = localStorage.getItem('fos:' + k); return v ? JSON.parse(v) : mem[k]; } catch (e2) { return mem[k]; } }
 }
-async function kvSet(k, v) {
+async function kvSet0(k, v) {
   try { const db = await idb(); await new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }); }
   catch (e) { try { localStorage.setItem('fos:' + k, JSON.stringify(v)); } catch (e2) { mem[k] = v; } }
 }
@@ -111,9 +111,30 @@ async function kvList(prefix) {
   try { const db = await idb(); return await new Promise((res, rej) => { const r = db.transaction('kv').objectStore('kv').getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff')); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
   catch (e) { try { return Object.keys(localStorage).filter(k => k.startsWith('fos:' + prefix)).map(k => k.slice(4)); } catch (x) { return Object.keys(mem).filter(k => k.startsWith(prefix)); } }
 }
-async function kvDel(k) {
+async function kvDel0(k) {
   try { const db = await idb(); await new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').delete(k); t.oncomplete = res; t.onerror = () => rej(t.error); }); }
   catch (e) { try { localStorage.removeItem('fos:' + k); } catch (x) { } delete mem[k]; }
+}
+/* Chaves de IA e acesso ao Google/OneDrive: no app de computador (Windows e Linux) ficam no cofre de senhas do sistema, nao em
+   arquivo aberto. O que ja existia e levado para o cofre na primeira leitura. Sem cofre (web, Mac, cofre indisponivel): como antes. */
+const SECRET = new Set(['ai', 'pro-ai', 'ggrt', 'ggrt-share3', 'odrt']);
+const vault = () => { const t = window.__TAURI__ && window.__TAURI__.core; return t && !/Mac/.test(navigator.platform || '') ? t : null; };
+async function kvGet(k) {
+  const t = SECRET.has(k) && vault(); if (!t) return kvGet0(k);
+  let v; try { v = await t.invoke('secret_get', { name: k }); } catch (e) { return kvGet0(k); }
+  const old = await kvGet0(k); // se existe copia aberta, ela e a mais nova (gravada antes do cofre ou com o cofre fora do ar)
+  if (old !== undefined && old !== null) { await kvSet(k, old); return old; }
+  return v === null || v === undefined ? undefined : JSON.parse(v);
+}
+async function kvSet(k, v) {
+  const t = SECRET.has(k) && vault(); if (!t) return kvSet0(k, v);
+  if (v === undefined || v === null) return kvDel(k);
+  try { const j = JSON.stringify(v); await t.invoke('secret_set', { name: k, value: j }); if (await t.invoke('secret_get', { name: k }) !== j) throw new Error('cofre'); await kvDel0(k); }
+  catch (e) { await kvSet0(k, v); }
+}
+async function kvDel(k) {
+  const t = SECRET.has(k) && vault(); if (t) { try { await t.invoke('secret_set', { name: k, value: null }); } catch (e) { } }
+  return kvDel0(k);
 }
 const Adapters = { local: { name: 'Só neste aparelho', load: () => kvGet('state'), save: s => kvSet('state', s) } };
 let S = { folders: [], smart: [], notes: [], provider: 'local', sort: 'updated' };
@@ -248,19 +269,28 @@ const body = () => { const n = getNote(V.note); return n; };
 
 /* ---------------- criptografia (AES-GCM + PBKDF2) ---------------- */
 const b64 = u => btoa(String.fromCharCode(...u)), unb = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-async function key(pw, salt) { const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']); return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 200000, hash: 'SHA-256' }, k, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); }
-async function enc(n, html, pw) { const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)); const k = await key(pw, salt); const d = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(html)); n.lock = { salt: b64(salt), iv: b64(iv), data: b64(new Uint8Array(d)) }; }
+// PBKDF2: 600 mil repeticoes (recomendacao da OWASP). O numero vai junto do que foi criptografado ("it"); o que nao tem "it" e
+// de antes da 0.5.11 (200 mil) e continua abrindo. Derivar demora: a chave fica na memoria enquanto o app esta aberto.
+const KIT = 600000, KIT0 = 200000, kcache = new Map();
+function key(pw, salt, it = KIT) {
+  const id = it + ':' + b64(salt) + ':' + pw; if (kcache.has(id)) return kcache.get(id);
+  const p = (async () => { const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']); return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: it, hash: 'SHA-256' }, k, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); })();
+  if (kcache.size > 200) kcache.clear(); kcache.set(id, p); p.catch(() => kcache.delete(id)); return p;
+}
+// um sal por senha enquanto o app esta aberto (o IV muda a cada gravacao): assim cada tecla digitada nao refaz a derivacao
+const salts = new Map(), saltFor = pw => { if (!salts.has(pw)) salts.set(pw, crypto.getRandomValues(new Uint8Array(16))); return salts.get(pw); };
+async function enc(n, html, pw) { const salt = saltFor(pw), iv = crypto.getRandomValues(new Uint8Array(12)); const k = await key(pw, salt); const d = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(html)); n.lock = { salt: b64(salt), iv: b64(iv), data: b64(new Uint8Array(d)), it: KIT }; }
 /* ---- anexos de notas bloqueadas: ficam criptografados com a senha da nota (AES-GCM) ---- */
 const FOSATT = 'application/x-fosatt';
 const isEncAtt = b => !!b && b.type === FOSATT;
 async function sealAtt(blob, pw) {
-  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), k = await key(pw, salt);
+  const salt = saltFor(pw), iv = crypto.getRandomValues(new Uint8Array(12)), k = await key(pw, salt);
   const d = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, await blob.arrayBuffer());
-  return new Blob([JSON.stringify({ fosatt: 1, mime: blob.type || 'application/octet-stream', salt: b64(salt), iv: b64(iv) }) + '\n', d], { type: FOSATT });
+  return new Blob([JSON.stringify({ fosatt: 1, mime: blob.type || 'application/octet-stream', salt: b64(salt), iv: b64(iv), it: KIT }) + '\n', d], { type: FOSATT });
 }
 async function openAtt(blob, pw) {
   const u = new Uint8Array(await blob.arrayBuffer()), nl = u.indexOf(10), h = JSON.parse(new TextDecoder().decode(u.subarray(0, nl)));
-  const d = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb(h.iv) }, await key(pw, unb(h.salt)), u.subarray(nl + 1));
+  const d = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb(h.iv) }, await key(pw, unb(h.salt), h.it || KIT0), u.subarray(nl + 1));
   return new Blob([d], { type: h.mime });
 }
 // le um anexo; se a nota esta desbloqueada, entrega ja descriptografado
@@ -273,7 +303,7 @@ async function sealNoteAtts(n, pw, html) {
   for (const id of ids) { const b = await kvGet('att:' + id); if (b && !isEncAtt(b)) { await kvSet('att:' + id, await sealAtt(b, pw)); ch = true; } }
   if (ch || JSON.stringify(n.atts || []) !== JSON.stringify(ids)) { n.atts = ids; const c = Sync.cfg(); if (c.atts) ids.forEach(x => delete c.atts[x]); persist(); }
 }
-async function dec(n, pw) { const k = await key(pw, unb(n.lock.salt)); const d = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb(n.lock.iv) }, k, unb(n.lock.data)); return new TextDecoder().decode(d); }
+async function dec(n, pw) { const k = await key(pw, unb(n.lock.salt), n.lock.it || KIT0); const d = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb(n.lock.iv) }, k, unb(n.lock.data)); return new TextDecoder().decode(d); }
 
 /* ---------------- Markdown <-> HTML ---------------- */
 let ATTREF = null;
