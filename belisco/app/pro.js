@@ -126,7 +126,7 @@
   let tessP = null;
   function tess() {
     if (window.Tesseract) return Promise.resolve(window.Tesseract);
-    return tessP || (tessP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = TESS; s.onload = () => res(window.Tesseract); s.onerror = () => { tessP = null; rej(new Error('Sem internet para baixar o leitor de comprovantes (só na primeira vez).')); }; document.head.appendChild(s); }));
+    return tessP || (tessP = new Promise((res, rej) => { const s = document.createElement('script'); s.integrity = 'sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F'; s.crossOrigin = 'anonymous'; s.src = TESS; s.onload = () => res(window.Tesseract); s.onerror = () => { tessP = null; rej(new Error('Sem internet para baixar o leitor de comprovantes (só na primeira vez).')); }; document.head.appendChild(s); }));
   }
   let worker = null;
   async function ocr(canvas, onp) {
@@ -214,7 +214,7 @@
   /* QR Code da NFC-e / SAT: traz a chave de acesso exata (CNPJ, ano/mes, numero) e, na NFC-e em contingencia e no SAT, tambem o valor e a data */
   const JSQR = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
   let qrP = null;
-  const jsqr = () => window.jsQR ? Promise.resolve(window.jsQR) : (qrP || (qrP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = JSQR; s.onload = () => res(window.jsQR); s.onerror = () => { qrP = null; rej(new Error('sem leitor de QR')); }; document.head.appendChild(s); })));
+  const jsqr = () => window.jsQR ? Promise.resolve(window.jsQR) : (qrP || (qrP = new Promise((res, rej) => { const s = document.createElement('script'); s.integrity = 'sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx'; s.crossOrigin = 'anonymous'; s.src = JSQR; s.onload = () => res(window.jsQR); s.onerror = () => { qrP = null; rej(new Error('sem leitor de QR')); }; document.head.appendChild(s); })));
   function canvasOf(img, max, crop) {
     const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, [cx, cy, cw, ch] = crop || [0, 0, w, h];
     const s = Math.min(1, max / Math.max(cw, ch)), c = document.createElement('canvas'); c.width = Math.round(cw * s); c.height = Math.round(ch * s);
@@ -278,10 +278,10 @@
   let pdfP = null;
   function pdfjs() {
     if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
-    return pdfP || (pdfP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = PDFJS; s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFW; res(window.pdfjsLib); }; s.onerror = () => { pdfP = null; rej(new Error('Sem internet para baixar o leitor de PDF (só na primeira vez).')); }; document.head.appendChild(s); }));
+    return pdfP || (pdfP = new Promise((res, rej) => { const s = document.createElement('script'); s.integrity = 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e'; s.crossOrigin = 'anonymous'; s.src = PDFJS; s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFW; res(window.pdfjsLib); }; s.onerror = () => { pdfP = null; rej(new Error('Sem internet para baixar o leitor de PDF (só na primeira vez).')); }; document.head.appendChild(s); }));
   }
   async function readPdf(file, onp) {
-    const L = await pdfjs(); const doc = await L.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const L = await pdfjs(); const doc = await L.getDocument({ isEvalSupported: false, data: new Uint8Array(await file.arrayBuffer()) }).promise;
     let text = '';
     for (let i = 1; i <= Math.min(doc.numPages, 6); i++) {
       const c = await (await doc.getPage(i)).getTextContent();
@@ -520,9 +520,9 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   }
   /* ---------- PDF da prestacao de contas: resumo + um comprovante por pagina ---------- */
-  const JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js';
+  const JSPDF = 'https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
   let jpP = null;
-  const jspdf = () => window.jspdf ? Promise.resolve(window.jspdf) : (jpP || (jpP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = JSPDF; s.onload = () => res(window.jspdf); s.onerror = () => { jpP = null; rej(new Error('Sem internet para baixar o gerador de PDF (só na primeira vez).')); }; document.head.appendChild(s); })));
+  const jspdf = () => window.jspdf ? Promise.resolve(window.jspdf) : (jpP || (jpP = new Promise((res, rej) => { const s = document.createElement('script'); s.integrity = 'sha384-qovJwSBbRDPP5cEjCp8S0UP66wrvnjaa60XMOGzTNanrThcrGfXfnZkvgY8N1KT3'; s.crossOrigin = 'anonymous'; s.src = JSPDF; s.onload = () => res(window.jspdf); s.onerror = () => { jpP = null; rej(new Error('Sem internet para baixar o gerador de PDF (só na primeira vez).')); }; document.head.appendChild(s); })));
   const PSYM = { BRL: 'R$', USD: 'US$', EUR: '€', GBP: '£' };
   const pmoney = (v, c) => (PSYM[c] || c) + ' ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const blobUrl = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
@@ -530,7 +530,7 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
     if (!it.att) return [];
     const b = await getAtt(it.att, n.id); if (!b || isEncAtt(b)) return [];
     if (b.type === 'application/pdf') {
-      const L = await pdfjs(), doc = await L.getDocument({ data: new Uint8Array(await b.arrayBuffer()) }).promise, out = [];
+      const L = await pdfjs(), doc = await L.getDocument({ isEvalSupported: false, data: new Uint8Array(await b.arrayBuffer()) }).promise, out = [];
       for (let i = 1; i <= Math.min(doc.numPages, 4); i++) {
         const pg = await doc.getPage(i), vp = pg.getViewport({ scale: 1 }), v2 = pg.getViewport({ scale: Math.min(2.5, 1500 / Math.max(vp.width, vp.height)) });
         const c = document.createElement('canvas'); c.width = Math.round(v2.width); c.height = Math.round(v2.height); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);

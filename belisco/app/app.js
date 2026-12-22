@@ -125,7 +125,15 @@ const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => { Adapters
 
 /* ---------------- utilitarios ---------------- */
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const tmp = html => { const d = document.createElement('div'); d.innerHTML = html; return d; };
+/* SEGURANCA: todo HTML de nota passa por aqui antes de virar elemento da pagina. Notas compartilhadas, sincronizadas ou
+   importadas vem de fora: sem este filtro, uma nota poderia rodar codigo no app de quem a abre. Sem o filtro carregado
+   (purify.js), mostra so o texto. Nunca use innerHTML com conteudo de nota sem clean(). */
+const clean = html => {
+  html = String(html || '');
+  if (!window.DOMPurify || !DOMPurify.isSupported) return esc(html.replace(/<[^>]*>/g, ' '));
+  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, ADD_ATTR: ['contenteditable', 'target'], FORBID_TAGS: ['style', 'form', 'iframe', 'object', 'embed', 'dialog'], FORBID_ATTR: ['id', 'name'] });
+};
+const tmp = html => { const d = document.createElement('div'); d.innerHTML = clean(html); return d; };
 const textOf = html => { const d = tmp(html || ''); d.querySelectorAll('li,div,p,h1,h2,h3,h4,h5,h6,tr,br,pre,blockquote,ul,ol,table').forEach(e => e.insertAdjacentText('afterend', '\n')); return d.textContent; };
 const lines = html => textOf(html).split('\n').map(x => x.trim()).filter(Boolean);
 const title = n => n.locked ? (n.title || 'Nota bloqueada') : (lines(n.html)[0] || 'Nova nota');
@@ -233,7 +241,7 @@ function renderMain() {
     ${n.locked && !keys[n.id] ? `<div id="lock">${I.lock.replace('<svg', '<svg width="40" height="40"')}<p>Esta nota está bloqueada.</p><input id="pw" type="password" placeholder="Senha"><br><button class="btnr" id="unl">Desbloquear</button><p id="perr"></p></div>`
       : `<div id="meta">${fmtDate(n.updated)}${n.share ? (n.share.lost ? ' · <span style="color:var(--err)">não está mais compartilhada</span>' : ' · editando junto' + (n.share.from ? ' com ' + esc(n.share.from) : '')) : ''}</div><div id="ed" contenteditable="${trash ? 'false' : 'true'}" spellcheck="true"></div>`}`;
   const bl = backlinks(n.id); if (bl.length && $('#ed')) { const d = document.createElement('div'); d.id = 'bl'; d.innerHTML = '<b>Mencionada em:</b> ' + bl.map(x => `<a href="#" data-open="${x.id}">${esc(title(x))}</a>`).join(' ') ; m.appendChild(d); }
-  const ed = $('#ed'); if (ed) { const h = htmlOf(n); ed.innerHTML = h || ''; if (!h) ed.focus(); hydrate(); }
+  const ed = $('#ed'); if (ed) { const h = htmlOf(n); ed.innerHTML = clean(h); if (!h) ed.focus(); hydrate(); }
   if (window.BeliscoPro) BeliscoPro.onRender(n);
 }
 const body = () => { const n = getNote(V.note); return n; };
@@ -578,7 +586,7 @@ function mathCheck(ev) {
 /* ---------------- recursos inspirados no Obsidian ---------------- */
 function toggleSrc() {
   const ed = $('#ed'), n = getNote(V.note); if (!ed || !n) return; const ta = $('#src');
-  if (ta) { ed.innerHTML = fromMd(ta.value); ta.remove(); ed.hidden = false; $('#bsrc').classList.remove('on'); touch(); return; }
+  if (ta) { ed.innerHTML = clean(fromMd(ta.value)); ta.remove(); ed.hidden = false; $('#bsrc').classList.remove('on'); touch(); return; }
   if (n.locked) return say('Desbloqueie a nota para editá-la como Markdown. Notas bloqueadas ficam no modo normal.');
   if (ed.querySelector('.att,img')) return say('Esta nota tem anexos, desenhos ou imagens. O modo Markdown só funciona em notas de texto.');
   const t = document.createElement('textarea'); t.id = 'src'; t.value = toMd(serialize()); t.spellcheck = false; ed.hidden = true; ed.after(t); $('#bsrc').classList.add('on'); t.focus();
@@ -1189,6 +1197,7 @@ const Shared = {
     S.shareIgnore = (S.shareIgnore || []).filter(x => x !== f.id);
     let j; try { j = JSON.parse(await (await this.api(`files/${f.id}?alt=media`)).text()); } catch (e) { return null; }
     if (!j || !j.fosShared) return null;
+    j.html = clean(j.html);
     let fo = S.folders.find(x => x.name === SH_LOCAL); if (!fo) { fo = { id: uid(), name: SH_LOCAL, parent: null }; S.folders.push(fo); }
     const o = (f.owners || [])[0] || {};
     return makeNote(j.html || '<h1>Nota compartilhada</h1>', fo.id, { share: { fid: f.id, owner: false, ver: String(f.version), base: j.html || '', from: o.displayName || o.emailAddress || '', mime: f.mimeType === SH_MIME ? SH_MIME : 'application/json' } });
@@ -1220,7 +1229,7 @@ const Shared = {
     const rch = String(meta.version) !== sh.ver, lch = n.html !== sh.base;
     if (!rch && !lch) return false;
     if (rch) {
-      const j = JSON.parse(await (await this.api(`files/${sh.fid}?alt=media`)).text()); const rem = j.html || '';
+      const j = JSON.parse(await (await this.api(`files/${sh.fid}?alt=media`)).text()); const rem = clean(j.html);
       const merged = lch ? merge3(sh.base, n.html, rem) : rem; let changed = false;
       if (merged !== n.html) { n.html = merged; n.updated = Date.now(); changed = true; }
       sh.ver = merged !== rem ? await this.upload(n) : String(meta.version); sh.base = merged; persist();
