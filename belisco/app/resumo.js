@@ -7,8 +7,9 @@ const Resumo = (() => {
   const b64 = blob => new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result.slice(f.result.indexOf(',') + 1)); f.onerror = () => no(f.error); f.readAsDataURL(blob); });
 
   /* ---- ler os arquivos (no aparelho) ---- */
+  async function proCarregado() { if (!window.BeliscoPro) { loadPro(); for (let i = 0; i < 80 && !window.BeliscoPro; i++) await new Promise(r => setTimeout(r, 100)); } }
   async function lePdf(blob, sinal) {
-    if (!window.BeliscoPro) { loadPro(); for (let i = 0; i < 150 && !window.BeliscoPro; i++) await new Promise(r => setTimeout(r, 100)); }
+    await proCarregado();
     if (!window.BeliscoPro) throw new Error('Não consegui carregar o leitor de PDF. Confira a internet.');
     const L = await BeliscoPro.pdfjs(), doc = await L.getDocument({ isEvalSupported: false, data: new Uint8Array(await blob.arrayBuffer()) }).promise; let t = '';
     for (let i = 1; i <= Math.min(doc.numPages, 150) && t.length < MAX; i++) { if (sinal.aborted) throw new Error('Cancelado.'); for (const it of (await (await doc.getPage(i)).getTextContent()).items) t += it.str + (it.hasEOL ? '\n' : (it.str && !/\s$/.test(it.str) ? ' ' : '')); t += '\n'; }
@@ -25,15 +26,26 @@ const Resumo = (() => {
     for (let i = 0; i < n; i++) { const x = Math.max(-1, Math.min(1, f32[i])); v.setInt16(44 + i * 2, x < 0 ? x * 32768 : x * 32767, true); } return new Blob([b], { type: 'audio/wav' }); }
   async function partesAudio(blob) { // converte para WAV mono 16 kHz (o Gemini nao lista o formato que o Chrome grava) e divide
     let a; try { a = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await blob.arrayBuffer()); } catch (e) { throw new Error('este aparelho não conseguiu abrir o áudio'); }
+    if (!a.length) throw new Error('a gravação está vazia');
     const m = new Float32Array(a.length); for (let c = 0; c < a.numberOfChannels; c++) { const d = a.getChannelData(c); for (let i = 0; i < d.length; i++) m[i] += d[i] / a.numberOfChannels; }
+    let pico = 0; for (let i = 0; i < m.length; i += 3) { const x = Math.abs(m[i]); if (x > pico) pico = x; } if (pico < 0.002) throw new Error('a gravação está muda. Outro app podia estar usando o microfone: grave de novo');
     const out = [], q = PARTE * SR; for (let i = 0; i < m.length; i += q) if (m.length - i > SR / 2 || !out.length) out.push(wav(m.subarray(i, Math.min(m.length, i + q)))); return { partes: out, seg: a.duration };
   }
 
   /* ---- motores ---- */
   const erro = st => st === 400 ? 'A IA recusou o pedido (chave ou arquivo inválido).' : st === 401 || st === 403 ? 'Chave da IA inválida ou sem permissão.' : st === 404 ? 'Modelo da IA não encontrado. Conecte a IA de novo.' : st === 429 ? 'Limite de uso da IA atingido. Espere alguns minutos e tente de novo.' : 'A IA respondeu com erro ' + st + '. Tente de novo em instantes.';
+  const pausa = (ms, sinal) => new Promise((ok, no) => { const t = setTimeout(ok, ms); sinal && sinal.addEventListener('abort', () => { clearTimeout(t); no(new Error('Cancelado.')); }, { once: true }); });
+  // sobrecarga (500/503): tenta de novo. Modelo que saiu do ar (404) ou sem cota nesta conta: procura outro e guarda.
   async function gemini(c, parts, sinal) {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(c.model)}:generateContent`, { method: 'POST', signal: sinal, headers: { 'content-type': 'application/json', 'x-goog-api-key': c.key }, body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0.2 } }) });
-    if (!r.ok) throw new Error(erro(r.status)); const j = await r.json(), t = ((((j.candidates || [])[0] || {}).content || {}).parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim(); if (!t) throw new Error('A IA não devolveu nada.'); return t;
+    let trocou = false;
+    for (let t = 0; ; t++) {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(c.model)}:generateContent`, { method: 'POST', signal: sinal, headers: { 'content-type': 'application/json', 'x-goog-api-key': c.key }, body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0.2 } }) });
+      if (r.ok) { const j = await r.json(), k = (j.candidates || [])[0] || {}, x = ((k.content || {}).parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim(); if (x) return x; throw new Error('A IA não devolveu nada (' + (k.finishReason || (j.promptFeedback || {}).blockReason || 'sem motivo informado') + ', modelo ' + c.model + ').'); }
+      if ((r.status === 500 || r.status === 503) && t < 3) { await pausa(2000 * (t + 1), sinal); continue; }
+      let m = ''; try { m = String(((await r.json()).error || {}).message || '').split('\n')[0].slice(0, 180); } catch (e) { }
+      if (!trocou && (r.status === 404 || (r.status === 429 && /limit: 0/.test(m))) && window.BeliscoPro && BeliscoPro.geminiPick) { trocou = true; const novo = await BeliscoPro.geminiPick(c.key, c.model).catch(() => ''); if (novo && novo !== c.model) { c.model = novo; await kvSet('pro-ai', c); continue; } }
+      throw new Error(erro(r.status) + ' [código ' + r.status + ', modelo ' + c.model + (m ? ': ' + m : '') + ']');
+    }
   }
   async function claude(c, texto, sinal) {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal: sinal, headers: { 'content-type': 'application/json', 'x-api-key': c.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify({ model: c.model || AI_MODEL, max_tokens: 2500, messages: [{ role: 'user', content: texto }] }) });
@@ -96,7 +108,7 @@ const Resumo = (() => {
       return { texto: out.join('\n\n'), trs, falhou };
     };
     if (q('#rgo')) q('#rgo').onclick = async () => {
-      const m = marc(), mo = mot(), doc = q('#rtp').value === 'd', guarda = q('#rtr').checked; if (!m.length || indo) return; if (mo.nuvem && !await termo(mo, m.some(x => x.t === 'audio'))) return;
+      await proCarregado(); const m = marc(), mo = mot(), doc = q('#rtp').value === 'd', guarda = q('#rtr').checked; if (!m.length || indo) return; if (mo.nuvem && !await termo(mo, m.some(x => x.t === 'audio'))) return;
       indo = true; d.querySelectorAll('button:not([data-no]),input,select').forEach(x => { x.disabled = true; }); const diz = t => { st.textContent = t; };
       try {
         const r = await junta(m, mo, diz); let tx = r.texto; if (!tx.trim()) throw new Error(r.falhou.join(' · ')); const cortou = tx.length > MAX; if (cortou) tx = tx.slice(0, MAX);
@@ -108,7 +120,7 @@ const Resumo = (() => {
     };
     q('#rcp').onclick = async () => { const m = marc().filter(x => x.t !== 'audio'); if (!m.length) { st.textContent = 'Marque um texto, PDF ou Word. Áudio não dá para copiar.'; return; } try { const r = await junta(m, null, t => { st.textContent = t; }); if (!r.texto) throw new Error(r.falhou.join(' · ')); st.textContent = await copyText(pedido(r.texto.slice(0, MAX), q('#rtp').value === 'd')) ? 'Pedido copiado. Cole no assistente de IA que preferir.' : 'Não consegui copiar.'; } catch (e) { st.textContent = 'Não deu certo: ' + (e.message || e); } };
     q('#rcf').onclick = () => { d.close(); aiConfig(); };
-    q('#rcn').onclick = async () => { d.close(); if (!window.BeliscoPro) { loadPro(); for (let i = 0; i < 150 && !window.BeliscoPro; i++) await new Promise(r => setTimeout(r, 100)); } if (window.BeliscoPro) BeliscoPro.aiDlg(); };
+    q('#rcn').onclick = async () => { d.close(); await proCarregado(); if (window.BeliscoPro) BeliscoPro.aiDlg(); else say('Não consegui abrir a conexão da IA. Confira a internet.'); };
   }
   return { abrir, tipo, leDocx, partesAudio, limpo };
 })();

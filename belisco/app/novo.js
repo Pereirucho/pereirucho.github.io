@@ -3,6 +3,7 @@
    Na Framboesa OS olha o repositorio do sistema, porque la quem atualiza e o "Atualizacoes".
    Web: ja abre sempre na ultima versao; aqui so mostra o que mudou. Mudou a versao? Acrescente em NOVIDADES (o build-site.js gera o versao.json daqui). */
 const NOVIDADES = {
+  '0.8.3': ['Anexar arquivo ou foto no celular não falha mais ao voltar do seletor.', 'Gravação de áudio com tempo, volume e aviso quando não há som. Trocar de nota não perde mais a gravação.', 'Quando a IA falha, o Belisco tenta de novo e explica o motivo.'],
   '0.8.2': ['Resumo com IA de PDF, Word e gravações de áudio, com transcrição guardada na nota.', 'O resumo aceita a chave do Google Gemini.', 'Arquivos anexados entram no lugar do cursor, sempre depois do título.'],
   '0.8.1': ['Fim das notas "(conflito)" ao lançar recibos em sequência ou usar dois aparelhos: o Belisco junta as mudanças na mesma nota.', 'As cópias "(conflito)" que não têm nada a mais que a original vão sozinhas para a lixeira.', 'O app instalado e o navegador do mesmo celular não atrapalham mais um ao outro.'],
   '0.8.0': ['Belisco Pro: gasto por categoria em cada viagem.', 'Belisco Pro: limites por categoria (por dia, por diária ou na viagem), com aviso e justificativa.', 'O PDF e a planilha trazem o resumo, o que passou do limite e as justificativas.'],
@@ -30,7 +31,7 @@ const Novo = (() => {
   }
   const ul = l => l.length ? `<ul style="padding-left:18px;margin:8px 0">${l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
   function cartao(txt, bot, f, dispensa) {
-    document.querySelectorAll('.novo').forEach(x => x.remove()); const d = document.createElement('div'); d.className = 'novo'; d.setAttribute('role', 'status');
+    document.querySelectorAll('.novo:not(.gravando)').forEach(x => x.remove()); const d = document.createElement('div'); d.className = 'novo'; d.setAttribute('role', 'status');
     d.innerHTML = `<span>${esc(txt)}</span><button class="btnr">${esc(bot)}</button><button aria-label="Fechar aviso">Agora não</button>`; const [a, b] = d.querySelectorAll('button');
     a.onclick = () => { d.remove(); f(); }; b.onclick = () => { d.remove(); if (dispensa) dispensa(); }; document.body.appendChild(d);
   }

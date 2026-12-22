@@ -285,8 +285,8 @@ function renderMain() {
     <button class="back" id="bk">${I.back}</button>
     <button id="bfmt" title="Formato">${I.fmt}</button><button id="btodo" title="Lista de tarefas">${I.check}</button>
     <button id="blist" title="Marcadores">${I.list}</button><button id="btab" title="Tabela">${I.table}</button>
-    <button id="bimg" title="Imagem">${I.img}</button><input id="file" type="file" accept="image/*" hidden>
-    <button id="bclip" title="Anexar arquivo">${I.clip}</button><input id="afile" type="file" hidden>
+    <button id="bimg" title="Imagem">${I.img}</button>
+    <button id="bclip" title="Anexar arquivo">${I.clip}</button>
     <button id="bmic" title="Gravar áudio (com transcrição quando o navegador permite)" class="${rec ? 'on' : ''}">${I.mic}</button><button id="bpen" title="Desenho com a caneta">${I.pen}</button><button id="bsum" title="Resumir com IA (reunião)">${I.spark}</button><button id="bsrc" title="Modo Markdown (texto puro)" style="font-weight:700;font-size:12px">MD</button>
     <span class="grow"></span>
     <select id="fsel" title="Mover para a pasta">${fopts}</select>
@@ -428,24 +428,56 @@ async function hydrate() {
     else el.innerHTML = `<a class="file" href="${url}" download="${esc(name)}">${I.clip}<span>${esc(name)}</span><small>${fmtSize(blob.size)}</small></a>`;
   }
 }
+/* Os campos de arquivo ficam FORA da nota: ao voltar do seletor o app sincroniza e pode redesenhar a barra, e um campo que saiu da tela
+   descarta o arquivo escolhido sem avisar. A nota de destino e a que estava aberta quando a pessoa tocou no botao. */
+let notaDoArquivo = null;
+function campoArquivo(id, atr) { let i = document.getElementById(id); if (!i) { i = document.createElement('input'); i.type = 'file'; i.id = id; i.hidden = true; for (const k in atr) i.setAttribute(k, atr[k]); document.body.append(i); } return i; }
+function escolheArquivo(id) { notaDoArquivo = V.note; const i = document.getElementById(id); i.value = ''; i.click(); }
+function voltaParaNota() { const n = getNote(notaDoArquivo || V.note); notaDoArquivo = null; if (n && V.note !== n.id) openNote(n); return n; }
+campoArquivo('file', { accept: 'image/*' }); campoArquivo('afile', {});
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'afile' && e.target.id !== 'file') return; const f = e.target.files[0]; if (!f) return;
+  try {
+    if (!voltaParaNota()) throw new Error('abra uma nota antes'); if (!$('#ed')) throw new Error('desbloqueie a nota antes');
+    if (e.target.id === 'file') { cmd('insertImage', await shrink(f)); return; }
+    if (f.size > 25 * 1048576) return say('Arquivo grande demais: ' + fmtSize(f.size) + '. O limite é 25 MB por anexo.');
+    const b = new Blob([await f.arrayBuffer()], { type: f.type }); // copia ja: no celular o arquivo pode vir da nuvem e deixar de abrir depois
+    if (!b.size) throw new Error('o arquivo veio vazio. Se ele está na nuvem, baixe para o celular primeiro'); await addAtt(Resumo.tipo(b, '', f.name) === 'audio' ? 'audio' : 'file', b, f.name);
+  } catch (x) { say('Não consegui anexar "' + f.name + '": ' + (x && x.message || x)); }
+});
 let rec = null;
 async function toggleMic() {
   if (rec) { rec.stop(); return; }
-  const nid = V.note;
-  try {
-    const st = await navigator.mediaDevices.getUserMedia({ audio: true }); const mr = new MediaRecorder(st); const chunks = []; let text = '';
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition; let sr = null;
-    if (SR) { sr = new SR(); sr.lang = 'pt-BR'; sr.continuous = true; sr.interimResults = false; sr.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) text += e.results[i][0].transcript.trim() + ' '; }; sr.onend = () => { if (rec) { try { sr.start(); } catch (x) { } } }; try { sr.start(); } catch (x) { } }
-    mr.ondataavailable = e => chunks.push(e.data);
-    mr.onstop = async () => { st.getTracks().forEach(t => t.stop()); const tmpRec = sr; rec = null; if (tmpRec) { try { tmpRec.stop(); } catch (x) { } } const b = $('#bmic'); if (b) b.classList.remove('on');
-      if (V.note !== nid || !$('#ed')) { say('A gravação terminou, mas você trocou de nota. O áudio não foi inserido.'); return; }
-      const ab = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
-      await addAtt('audio', ab, 'Gravação de ' + new Date().toLocaleString('pt-BR'));
+  const nid = V.note, n0 = getNote(nid); if (!n0 || !$('#ed')) return; let st;
+  try { st = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { say(e && e.name === 'NotAllowedError' ? 'O microfone está bloqueado para o Belisco. Libere em Configurações do site (ou do app) › Microfone.' : e && e.name === 'NotReadableError' ? 'Outro app está usando o microfone. Feche-o e tente de novo.' : 'Não foi possível usar o microfone.'); return; }
+  let mr; try { mr = new MediaRecorder(st); } catch (e) { st.getTracks().forEach(t => t.stop()); say('Este navegador não consegue gravar áudio.'); return; }
+  const chunks = []; let text = '', sr = null, pico = 0, ac = null, trava = null; const t0 = Date.now();
+  // No Android o reconhecimento de voz e o gravador disputam o microfone, e a gravacao sai muda: la, a transcricao fica para depois (botao de resumo)
+  const SR = !/Android|iPhone|iPad/i.test(navigator.userAgent) && (window.SpeechRecognition || window.webkitSpeechRecognition);
+  if (SR) { sr = new SR(); sr.lang = 'pt-BR'; sr.continuous = true; sr.interimResults = false; sr.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) text += e.results[i][0].transcript.trim() + ' '; }; sr.onend = () => { if (rec) { try { sr.start(); } catch (x) { } } }; try { sr.start(); } catch (x) { } }
+  // painel de gravacao: tempo, volume e aviso se nao estiver chegando som
+  const pn = document.createElement('div'); pn.className = 'novo gravando'; pn.setAttribute('role', 'status'); pn.innerHTML = '<b>●</b><span id="gvt">Gravando 0:00</span><meter min="0" max="1" value="0" aria-label="Volume"></meter><button class="btnr" id="gvs">Parar</button>'; document.body.append(pn); pn.querySelector('#gvs').onclick = () => { if (rec) rec.stop(); };
+  try { ac = new AudioContext(); const an = ac.createAnalyser(); an.fftSize = 1024; ac.createMediaStreamSource(st).connect(an); pn.an = an; ac.resume(); } catch (e) { }
+  const buf = new Float32Array(1024), rel = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); let v = 0; if (pn.an) { pn.an.getFloatTimeDomainData(buf); for (const x of buf) v = Math.max(v, Math.abs(x)); pico = Math.max(pico, v); pn.querySelector('meter').value = Math.min(1, v * 2.5); }
+    pn.querySelector('#gvt').textContent = pn.an && ac.state === 'running' && s >= 4 && pico < 0.004 ? 'Não estou ouvindo nada. Confira o microfone.' : `Gravando ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 200);
+  try { trava = navigator.wakeLock && await navigator.wakeLock.request('screen'); } catch (e) { } // tela apagada interrompe a gravacao
+  mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  st.getAudioTracks()[0].onended = () => { if (rec) rec.stop(); }; // o sistema tirou o microfone (ligacao, outro app): guarda o que ja gravou
+  mr.onerror = () => { if (rec && mr.state !== 'inactive') mr.stop(); };
+  mr.onstop = async () => {
+    rec = null; clearInterval(rel); pn.remove(); st.getTracks().forEach(t => t.stop()); if (sr) { try { sr.stop(); } catch (x) { } } if (ac) ac.close().catch(() => { }); if (trava) trava.release().catch(() => { }); const b = $('#bmic'); if (b) b.classList.remove('on');
+    try {
+      const ab = new Blob(chunks, { type: mr.mimeType || 'audio/webm' }); if (ab.size < 200) throw new Error('nenhum som foi gravado');
+      const nome = 'Gravação de ' + new Date().toLocaleString('pt-BR'), n = getNote(nid); if (!n) throw new Error('a nota foi apagada durante a gravação');
+      if (V.note === nid && $('#ed')) await addAtt('audio', ab, nome);
+      else { if (n.locked) throw new Error('a nota foi bloqueada durante a gravação'); const id = uid(); await putAtt(id, ab, nid); n.html += `<div class="att" contenteditable="false" data-att="${id}" data-kind="audio" data-name="${esc(nome)}"></div><div><br></div>`; n.updated = Date.now(); persist(); refresh(); say('A gravação foi guardada na nota "' + title(n) + '".'); }
       const cfg = (await kvGet('ai')) || {}; let tr = text.trim(), via = '';
-      if (cfg.whisperUrl) { try { const w = await whisperTranscribe(cfg, ab); if (w) { tr = w; via = ' (Whisper local)'; } } catch (e) { say('Não consegui usar o Whisper local (' + (e.message || e) + '). Usei o reconhecimento de voz do navegador.'); } }
-      if (tr && V.note === nid && $('#ed')) setTimeout(() => cmd('insertHTML', '<div><b>Transcrição' + via + ':</b> ' + esc(tr) + '</div>'), 60); };
-    mr.start(); rec = mr; const b = $('#bmic'); if (b) b.classList.add('on');
-  } catch (e) { say('Não foi possível usar o microfone (permissão negada ou indisponível).'); }
+      if (cfg.whisperUrl) { try { const w = await whisperTranscribe(cfg, ab); if (w) { tr = w; via = ' (Whisper local)'; } } catch (e) { say('Não consegui usar o Whisper local (' + (e.message || e) + ').' + (tr ? ' Usei o reconhecimento de voz do navegador.' : '')); } }
+      if (tr && V.note === nid && $('#ed')) setTimeout(() => cmd('insertHTML', '<div><b>Transcrição' + via + ':</b> ' + esc(tr) + '</div>'), 60);
+    } catch (e) { say('Não consegui guardar a gravação: ' + (e && e.message || e) + '.'); }
+  };
+  mr.start(1000); rec = mr; const b = $('#bmic'); if (b) b.classList.add('on');
 }
 /* ---------- desenho a caneta: tracos vetoriais (pressao, borracha, desfazer, rejeicao de palma) ---------- */
 const PAL = ['#1b1b1b', '#1B4332', '#D62839', '#1d6fd6', '#e8a317', '#7a3fc4'];
@@ -792,8 +824,8 @@ function bind() {
     if (id === 'blist') cmd('insertUnorderedList');
     if (id === 'btodo') { $('#ed').focus(); document.execCommand('insertUnorderedList'); const s = getSelection(); const u = s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement).closest('ul'); if (u) u.classList.add('todos'); touch(); }
     if (id === 'btab') { cmd('insertHTML', '<table>' + '<tr><td><br></td><td><br></td><td><br></td></tr>'.repeat(3) + '</table><div><br></div>'); $$('#ed li > table').forEach(t => { const u = t.closest('ul,ol'); u.after(t); }); touch(); }
-    if (id === 'bimg') $('#file').click();
-    if (id === 'bclip') $('#afile').click();
+    if (id === 'bimg') escolheArquivo('file');
+    if (id === 'bclip') escolheArquivo('afile');
     if (id === 'bmic') toggleMic();
     if (id === 'bpen') newSketch();
     if (id === 'bsum') Resumo.abrir();
@@ -807,8 +839,7 @@ function bind() {
   });
   M.addEventListener('change', async e => { const n = getNote(V.note);
     if (e.target.id === 'fsel') { n.folder = e.target.value || null; persist(); refresh(); }
-    if (e.target.id === 'afile' && e.target.files[0]) { const f = e.target.files[0]; if (f.size > 25 * 1048576) { say('Arquivo grande demais (limite de 25 MB por anexo).'); return; } await addAtt(Resumo.tipo(f, '', f.name) === 'audio' ? 'audio' : 'file', f, f.name); }
-    if (e.target.id === 'file' && e.target.files[0]) { const u = await shrink(e.target.files[0]); cmd('insertImage', u); } });
+  });
   M.addEventListener('keydown', e => { if (e.target.id === 'pw' && e.key === 'Enter') unlock(getNote(V.note)); });
 }
 async function unlock(n) { const pw = $('#pw').value; try { plain[n.id] = await dec(n, pw); keys[n.id] = pw; await sealNoteAtts(n, pw, plain[n.id]); renderMain(); } catch (e) { $('#perr').textContent = 'Senha incorreta'; } }

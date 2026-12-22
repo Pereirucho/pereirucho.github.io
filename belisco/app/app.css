@@ -123,3 +123,4 @@ body{box-sizing:border-box;padding:env(safe-area-inset-top,0) env(safe-area-inse
 .bkl{max-height:42vh;overflow:auto;margin:8px 0;display:grid;gap:6px}.bkn{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--bd);border-radius:8px}.bkn span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.bkn small{color:var(--tx2);white-space:nowrap}
 .novo{position:fixed;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:50;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:calc(100vw - 24px);padding:10px 12px;background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.18);font-size:14px}
 .btnr:disabled{opacity:.4;cursor:not-allowed}
+.gravando b{color:var(--err)}.gravando meter{width:70px;height:10px}

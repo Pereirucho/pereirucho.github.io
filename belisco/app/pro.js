@@ -421,11 +421,11 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
     return aiJson(t);
   }
   // escolhe o melhor modelo "Flash" gratuito disponivel na conta (os nomes mudam com o tempo)
-  async function geminiPick(key) {
+  async function geminiPick(key, menos) { // menos = modelo que falhou
     const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key } });
     if (!r.ok) throw new Error(aiErr(r.status));
     const ms = ((await r.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, ''))
-      .filter(n => /^gemini-[\d.]+-flash/.test(n) && !/tts|live|image|audio|exp|preview|thinking|embed/.test(n));
+      .filter(n => /^gemini-[\d.]+-flash/.test(n) && !/tts|live|image|audio|exp|preview|thinking|embed/.test(n) && n !== menos);
     const ver = n => parseFloat((n.match(/gemini-([\d.]+)/) || [])[1] || 0);
     ms.sort((a, b) => (/lite/.test(a) - /lite/.test(b)) || ver(b) - ver(a));
     if (!ms.length) throw new Error('Nenhum modelo Gemini Flash disponível nesta chave.');
@@ -699,8 +699,8 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
   function onRender(n) {
     if (!tripOf(n) || !$('#ed')) return;
     const tb = $('#tb'); if (!tb || $('#tripbar')) return;
-    tb.insertAdjacentHTML('afterend', `<div id="tripbar"><button id="pcam" class="btnr">📷 Adicionar comprovante</button>${matchMedia('(pointer:coarse)').matches ? '<input id="pfile" type="file" accept="image/*" capture="environment" hidden>' : '<input id="pfile" type="file" accept="image/*,application/pdf,.pdf" multiple hidden>'}
-      <button id="pgal" title="Escolher foto já tirada ou recibo em PDF (Uber, 99, hotel…)">Foto ou PDF</button><input id="pfile2" type="file" accept="image/*,application/pdf,.pdf" multiple hidden>
+    tb.insertAdjacentHTML('afterend', `<div id="tripbar"><button id="pcam" class="btnr">📷 Adicionar comprovante</button>
+      <button id="pgal" title="Escolher foto já tirada ou recibo em PDF (Uber, 99, hotel…)">Foto ou PDF</button>
       <span class="grow"></span><button id="pia" title="Ler os comprovantes com IA (opcional)">Conectar IA</button><button id="ptrip">Dados da viagem</button><button id="plim">Limites</button><button id="pcsv">Exportar</button></div>`);
     refreshBar();
     // viagem feita numa versao antiga: mostra o resumo ja, sem marcar a nota como alterada
@@ -712,7 +712,7 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
     if (!tripOf(n)) return;
     const b = e.target.closest('#tripbar button');
     if (b) {
-      if (b.id === 'pcam') $('#pfile').click(); else if (b.id === 'pgal') $('#pfile2').click();
+      if (b.id === 'pcam') escolheArquivo('pfile'); else if (b.id === 'pgal') escolheArquivo('pfile2');
       else if (b.id === 'ptrip') editTrip(n); else if (b.id === 'plim') limDlg(n); else if (b.id === 'pia') aiDlg(); else if (b.id === 'pcsv') exportSheet(n);
       return;
     }
@@ -725,13 +725,14 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
     e.preventDefault(); e.stopPropagation(); addMany(n, files);
   }, true);
   document.addEventListener('dragover', e => { if (tripOf(getNote(V.note)) && e.target.closest && e.target.closest('#ed, #tripbar, #main') && [...(e.dataTransfer.types || [])].includes('Files')) e.preventDefault(); }, true);
+  campoArquivo('pfile', matchMedia('(pointer:coarse)').matches ? { accept: 'image/*', capture: 'environment' } : { accept: 'image/*,application/pdf,.pdf', multiple: '' }); campoArquivo('pfile2', { accept: 'image/*,application/pdf,.pdf', multiple: '' });
   let queue = Promise.resolve();
   function addMany(n, files) { // um de cada vez, na ordem, mesmo se a pessoa escolher varios ou arrastar de novo
     files.forEach((f, i) => { queue = queue.then(() => addReceipt(n, f, files.length > 1 ? ` (${i + 1} de ${files.length})` : '')).catch(() => { }); });
   }
   document.addEventListener('change', async e => {
     if (e.target.id !== 'pfile' && e.target.id !== 'pfile2') return;
-    const n = getNote(V.note); if (!tripOf(n)) return;
+    const n = voltaParaNota(); if (!tripOf(n)) return;
     const files = [...e.target.files]; e.target.value = '';
     addMany(n, files);
   });
@@ -750,6 +751,6 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
   .prow{display:flex;gap:8px}.prow label{flex:1;min-width:0}.pinfo{font-size:13px;color:var(--tx2)}.praw{font-size:12px;margin:6px 0}.praw pre{white-space:pre-wrap;max-height:180px;overflow:auto;background:var(--bg2);padding:6px;border-radius:6px;font-size:11px;user-select:text}.pthumb{max-height:160px;max-width:100%;border-radius:6px;display:block;margin:4px auto}`;
   document.head.appendChild(st);
 
-  window.BeliscoPro = { pdfjs, excessos, porCat, limDlg, newTrip, addMany, part, aiJson, aiDlg, pdfReport, scanQrLive, readQr, parseQr, readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
+  window.BeliscoPro = { geminiPick, pdfjs, excessos, porCat, limDlg, newTrip, addMany, part, aiJson, aiDlg, pdfReport, scanQrLive, readQr, parseQr, readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
   if (V.note) refresh();
 })();
