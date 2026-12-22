@@ -13,7 +13,7 @@
 
   const money = (v, c) => (SYM[c] || c || '') + ' ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const fmtD = iso => iso ? iso.split('-').reverse().join('/') : '';
-  const today = () => new Date().toISOString().slice(0, 10);
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }; // data local (em UTC, depois das 21h virava amanha)
   const num = s => { s = String(s || '').trim().replace(/\s/g, '').replace(/[^\d.,-]/g, ''); if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, ''); const v = parseFloat(s); return isFinite(v) ? Math.round(v * 100) / 100 : 0; };
   const opts = (list, sel) => list.map(x => `<option${x === sel ? ' selected' : ''}>${esc(x)}</option>`).join('');
 
@@ -193,11 +193,11 @@
     });
   }
   async function newTrip() {
-    const tr = await tripDlg({ from: today(), cur: 'BRL' }, 'Nova viagem'); if (!tr) return;
+    const tr = await tripDlg({ from: today(), cur: 'BRL' }, 'Nova viagem'); if (!tr) return null;
     let fo = S.folders.find(f => f.name === FOLDER); if (!fo) { fo = { id: uid(), name: FOLDER, parent: null }; S.folders.push(fo); }
     const n = makeNote('', fo.id, { trip: { ...tr, items: [] } });
     n.html = `<h1>${esc(tr.name)}</h1>` + tripHtml(n) + '<h3>Comprovantes</h3><div class="trip-rec" contenteditable="false"></div><div><br></div>';
-    persist(); openNote(n);
+    persist(); openNote(n); return n;
   }
   async function editTrip(n) {
     const tr = await tripDlg(n.trip, 'Dados da viagem'); if (!tr) return;
@@ -677,6 +677,6 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
   .prow{display:flex;gap:8px}.prow label{flex:1;min-width:0}.pinfo{font-size:13px;color:var(--tx2)}.praw{font-size:12px;margin:6px 0}.praw pre{white-space:pre-wrap;max-height:180px;overflow:auto;background:var(--bg2);padding:6px;border-radius:6px;font-size:11px;user-select:text}.pthumb{max-height:160px;max-width:100%;border-radius:6px;display:block;margin:4px auto}`;
   document.head.appendChild(st);
 
-  window.BeliscoPro = { part, aiJson, aiDlg, pdfReport, scanQrLive, readQr, parseQr, readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
+  window.BeliscoPro = { newTrip, addMany, part, aiJson, aiDlg, pdfReport, scanQrLive, readQr, parseQr, readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
   if (V.note) refresh();
 })();

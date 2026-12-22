@@ -13,6 +13,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
 const ic = d => `<svg viewBox="0 0 24 24">${d}</svg>`;
 const I = {
+  back2: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 8v4l3 2"/></svg>',
   all: ic('<path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/>'),
   folder: ic('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
   smart: ic('<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>'),
@@ -222,7 +223,7 @@ function renderSide() {
      <div class="sec">Tags</div>${Object.keys(tags).sort().map(t => `<div class="item${sel('tag', t)}" data-t="tag" data-i="${t}">${I.tag}<span>${esc(t)}</span><span class="n">${tags[t]}</span></div>`).join('') || '<div class="sec">Use #palavra numa nota</div>'}
      <div class="grow"></div>
      <div class="item${sel('trash', null)}" data-t="trash">${I.trash}<span>Apagadas</span><span class="n">${S.notes.filter(n => n.deleted).length}</span></div>
-     <div class="item" id="look">${I.palette}<span>Aparência</span></div><div class="item" id="cfg">${I.cloud}<span>Sincronização e dados</span></div><div class="item" id="pro">${I.spark}<span>Belisco Pro</span></div><div id="syncst" style="font-size:11px;color:var(--tx2);padding:0 10px 4px">${esc(Sync.msg || '')}</div>`;
+     <div class="item" id="look">${I.palette}<span>Aparência</span></div><div class="item" id="cfg">${I.cloud}<span>Sincronização e dados</span></div><div class="item" id="bkp">${I.back2}<span>Cópias de segurança</span></div><div class="item" id="pro">${I.spark}<span>Belisco Pro</span></div><div id="syncst" style="font-size:11px;color:var(--tx2);padding:0 10px 4px">${esc(Sync.msg || '')}</div>`;
 }
 
 /* ---------------- lista de notas ---------------- */
@@ -653,7 +654,7 @@ function templatesMenu(anchor) { pop(anchor, [...TPL, ...(S.templates || [])].ma
 
 /* ---------- paleta de comandos / abrir nota (Ctrl+K) ---------- */
 function palette() {
-  const cmds = [['Nova nota', newNote], ['Nota rápida (janela)', openQuick], ['Nota do dia', dailyNote], ['Nova pasta', addFolder], ['Nova pasta inteligente', addSmart], ['Resumir nota com IA', summarize], ['Modo Markdown (alternar)', toggleSrc], ['Sincronizar agora', () => Sync.run()], ['Aparência (cores e tema)', appearance], ['Sincronização e dados', settings], ['Exportar cofre (.zip)', () => exportVault()]];
+  const cmds = [['Nova nota', newNote], ['Cópias de segurança', () => Copias.tela()], ['Nota rápida (janela)', openQuick], ['Nota do dia', dailyNote], ['Nova pasta', addFolder], ['Nova pasta inteligente', addSmart], ['Resumir nota com IA', summarize], ['Modo Markdown (alternar)', toggleSrc], ['Sincronizar agora', () => Sync.run()], ['Aparência (cores e tema)', appearance], ['Sincronização e dados', settings], ['Exportar cofre (.zip)', () => exportVault()]];
   const d = askDlg(`<input id="pq" placeholder="Abrir nota ou digitar um comando… (setas e Enter)" style="width:100%;padding:10px;font-size:15px"><div id="pl" style="max-height:320px;overflow:auto;margin-top:6px"></div>`, () => { });
   let items = [], idx = 0;
   const draw = () => { const q = d.querySelector('#pq').value.toLowerCase().trim();
@@ -749,7 +750,7 @@ async function importVault(entries) { // entries: [{path, bytes()}]
 function bind() {
   $('#side').onclick = e => {
     const it = e.target.closest('.item'); if (e.target.closest('#addf')) return addFolder(); if (e.target.closest('#adds')) return addSmart();
-    if (!it) return; if (it.id === 'cfg') return settings(); if (it.id === 'look') return appearance(); if (it.id === 'pro') return proDlg(); if (it.id === 'daily') return dailyNote();
+    if (!it) return; if (it.id === 'cfg') return settings(); if (it.id === 'bkp') return Copias.tela(); if (it.id === 'look') return appearance(); if (it.id === 'pro') return proDlg(); if (it.id === 'daily') return dailyNote();
     V.sel = { type: it.dataset.t, id: it.dataset.i || null }; V.note = null; go('lst'); refresh();
   };
   $('#side').oncontextmenu = e => { const it = e.target.closest('.item[data-t=folder],.item[data-t=smart]'); if (!it) return; e.preventDefault();
@@ -788,7 +789,7 @@ function bind() {
     if (id === 'bpen') newSketch();
     if (id === 'bsum') summarize();
     if (id === 'bsrc') toggleSrc();
-    if (id === 'bpurge') { yes('Apagar de vez? Isso não pode ser desfeito.').then(ok => { if (ok) { purge([n.id]); V.note = null; persist(); refresh(); } }); }
+    if (id === 'bpurge') { yes('Apagar de vez? A nota sai da lixeira, mas continua nas cópias de segurança por algumas semanas.').then(ok => { if (ok) { purge([n.id]); V.note = null; persist(); refresh(); } }); }
     if (id === 'bpin') { n.pinned = !n.pinned; persist(); refresh(); }
     if (id === 'bdel') { n.deleted = !n.deleted; if (!n.deleted) V.sel = { type: 'all', id: null }; V.note = null; persist(); refresh(); }
     if (id === 'bshare') shareDialog(n);
@@ -809,7 +810,7 @@ function lockToggle(n) {
       n.html = h; n.locked = false; delete n.lock; delete n.title; delete n.tags; delete n.atts; delete plain[n.id]; delete keys[n.id]; persist(); refresh(); }); return; }
   askDlg(`<h3>Bloquear nota</h3><p>Escolha uma senha. Se você esquecê-la, a nota não pode ser recuperada.</p><input id="p1" type="password" placeholder="Senha" style="width:100%;padding:8px;margin:4px 0"><input id="p2" type="password" placeholder="Repita a senha" style="width:100%;padding:8px;margin:4px 0"><br><button class="btnr" data-ok>Bloquear</button> <button data-no>Cancelar</button>`, async d => {
     const a = d.querySelector('#p1').value, b = d.querySelector('#p2').value; if (!a || a !== b) { say('As senhas não conferem.'); return; }
-    const h = n.html; n.title = lines(h)[0] || 'Nota bloqueada'; n.tags = tagsOf(n); await sealNoteAtts(n, a, h); await enc(n, h, a); n.html = ''; n.locked = true; delete keys[n.id]; delete plain[n.id]; persist(); refresh(); });
+    const h = n.html; n.title = lines(h)[0] || 'Nota bloqueada'; n.tags = tagsOf(n); await sealNoteAtts(n, a, h); await enc(n, h, a); n.html = ''; n.locked = true; delete keys[n.id]; delete plain[n.id]; persist(); refresh(); Copias.protegida(n); });
 }
 async function addFolder() { const name = await ask('Nome da pasta'); if (!name) return; const parent = V.sel.type === 'folder' && await yes('Criar dentro da pasta selecionada?') ? V.sel.id : null; S.folders.push({ id: uid(), name, parent }); persist(); refresh(); }
 function addSmart() {
@@ -830,8 +831,8 @@ function settings() {
       <button class="btnr" id="gcon"></button>
       <p id="ghelp" style="color:var(--tx2);font-size:12px"></p>
       <p id="gerr" style="color:var(--err)"></p></div>
-    <p style="color:var(--tx2)">Cópias de segurança:</p>
-    <button id="exp">Exportar tudo (.json)</button> <button id="imp">Importar .json ou .md</button> <input id="impf" type="file" accept=".json,.md,.markdown,.txt" multiple hidden>
+    <p style="color:var(--tx2)">Seus dados:</p>
+    <button id="exp">Cópias de segurança…</button> <button id="imp">Importar .json ou .md</button> <input id="impf" type="file" accept=".json,.md,.markdown,.txt" multiple hidden>
     <button id="expmd">Exportar todas em Markdown</button><hr><b>Cofre (Obsidian e outros)</b><br><button id="vex">Exportar cofre (.zip)</button> <button id="vim">Importar pasta…</button> <button id="viz">Importar .zip…</button><input id="vdir" type="file" webkitdirectory multiple hidden><input id="vzip" type="file" accept=".zip" hidden><hr> <button id="aic">Chave de IA (resumos)…</button><br><br><button data-no class="btnr">Fechar</button>`, () => { });
   const redir = location.origin + location.pathname;
   // ID do Google embutido: o de computador (Tauri) ou o da versao web publicada (config.js de cada versao).
@@ -864,7 +865,7 @@ function settings() {
   d.querySelector('#vdir').onchange = async e => { const fs = [...e.target.files].map(f => ({ path: f.webkitRelativePath || f.name, bytes: async () => new Uint8Array(await f.arrayBuffer()) })); d.close(); const n = await importVault(fs); say(n + ' notas importadas.'); };
   d.querySelector('#vzip').onchange = async e => { try { const en = readZip(await e.target.files[0].arrayBuffer()); d.close(); const n = await importVault(en); say(n + ' notas importadas.'); } catch (x) { say(x.message); } };
   d.querySelector('#aic').onclick = () => { d.close(); aiConfig(); };
-  d.querySelector('#exp').onclick = () => download('belisco-backup.json', JSON.stringify({ ...S, sync: undefined }), 'application/json');
+  d.querySelector('#exp').onclick = () => { d.close(); Copias.tela(); };
   d.querySelector('#expmd').onclick = () => download('belisco-todas.md', live().filter(n => !n.locked).map(n => toMd(n.html)).join('\n---\n\n'));
   d.querySelector('#imp').onclick = () => d.querySelector('#impf').click();
   d.querySelector('#impf').onchange = async e => { for (const f of e.target.files) { const t = await f.text();
@@ -1377,6 +1378,7 @@ async function init() {
   bind(); V.note = (visible().sort((a, b) => b.updated - a.updated)[0] || {}).id || null; refresh();
   $('#bside').onclick = goBack; if (matchMedia('(pointer:coarse)').matches) $('#q').placeholder = 'Buscar';
   if (proOn()) loadPro();
+  Copias.iniciar(); Receber.ver(); document.addEventListener('visibilitychange', () => { if (!document.hidden) Receber.ver(); });
   Sync.start(); Shared.start(); Shared.fromDrive();
   drainInbox(); if (bus) bus.onmessage = () => drainInbox(); addEventListener('focus', drainInbox); document.addEventListener('visibilitychange', () => { if (!document.hidden) drainInbox(); });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
