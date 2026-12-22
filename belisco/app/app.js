@@ -569,36 +569,6 @@ async function nanoSummarize(text, setStatus) {
   return `## Resumo\n${resumo.trim()}\n\n## Pontos principais\n${pontos.trim()}\n\n` + (note ? `> ${note}\n\n` : '') + '> Resumo gerado no próprio navegador (Gemini Nano). Para decisões e itens de ação com responsável e prazo, use a opção com chave de API.';
 }
 
-async function summarize() {
-  const n = getNote(V.note), ed = $('#ed'); if (!n || !ed) return;
-  const sel = getSelection().toString().trim();
-  let text = sel || textOf(serialize()).replace(/\n{2,}/g, '\n').trim(); let cut = false; if (text.length > 150000) { text = text.slice(0, 150000); cut = true; }
-  if (text.length < 40) return say(ed.querySelector('.att') ? 'O resumo com IA lê só o texto escrito na nota. Os arquivos anexados não são lidos.' : 'A nota está curta demais. Escreva ou grave a reunião antes de resumir.');
-  const cfg = (await kvGet('ai')) || {};
-  const d = askDlg(`<h3>Resumir com IA</h3><p>${sel ? 'Será resumido o trecho selecionado' : 'Será resumida a nota inteira'} (${text.length.toLocaleString('pt-BR')} caracteres${cut ? ', cortado no limite' : ''}). O texto só sai do computador se você escolher a chave de API (Anthropic).</p>
-    <p id="ast" style="color:var(--tx2)">${cfg.key || ollamaOk(cfg) ? '' : (nanoSupported() ? 'Sem chave de API, use o resumo no navegador (grátis) ou copie o pedido.' : 'Este navegador não tem IA embutida (só Chrome/Edge 138+ no computador). Configure uma chave de API ou copie o pedido e cole em qualquer assistente de IA.')}</p>
-    ${ollamaOk(cfg) ? '<button class="btnr" id="aol" title="Grátis, roda no seu computador">Resumir no Ollama (local)</button> ' : ''}${nanoSupported() ? '<button ' + (ollamaOk(cfg) ? '' : 'class="btnr" ') + 'id="ano" title="Grátis, roda neste computador (Chrome/Edge 138+)">Resumir no navegador (grátis)</button> ' : ''}<button ${nanoSupported() || ollamaOk(cfg) ? '' : 'class="btnr" '}id="ago" ${cfg.key ? '' : 'disabled'}>Resumir com a chave de API</button> <button id="acp">Copiar pedido</button> <button id="acf">Chave de IA…</button> <button data-no>Fechar</button>`, () => { });
-  const finish = (md, nid) => { d.close(); if (V.note !== nid || !$('#ed')) return say('O resumo ficou pronto, mas você trocou de nota.');
-    setTimeout(() => { const e2 = $('#ed'); e2.focus(); const rg = document.createRange(); rg.selectNodeContents(e2); rg.collapse(false); const s2 = getSelection(); s2.removeAllRanges(); s2.addRange(rg); lastRange = rg.cloneRange(); cmd('insertHTML', '<h2>Resumo da reunião (IA)</h2>' + fromMd(md) + '<div><br></div>'); }, 60); };
-  const ob = d.querySelector('#aol'); if (ob) ob.onclick = async () => { const st = d.querySelector('#ast'), nid = V.note; d.querySelectorAll('button').forEach(x => x.disabled = true);
-    try { const md = await ollamaSummarize(cfg, text, t => { st.textContent = t; }); finish(md, nid); } catch (e) { st.textContent = 'Erro: ' + (e.message || e); d.querySelectorAll('button').forEach(x => x.disabled = false); if (!cfg.key) d.querySelector('#ago').disabled = true; } };
-  const nb = d.querySelector('#ano'); if (nb) nb.onclick = async () => { const st = d.querySelector('#ast'), nid = V.note; nb.disabled = true; d.querySelector('#ago').disabled = true;
-    try { const md = await nanoSummarize(text, t => { st.textContent = t; }); finish(md, nid); } catch (e) { st.textContent = 'Erro: ' + (e.message || e); nb.disabled = false; d.querySelector('#ago').disabled = !cfg.key; } };
-  d.querySelector('#acp').onclick = async () => { try { await navigator.clipboard.writeText(aiPrompt(text)); d.querySelector('#ast').textContent = 'Pedido copiado.'; } catch (e) { d.querySelector('#ast').textContent = 'Não consegui copiar automaticamente.'; } };
-  d.querySelector('#acf').onclick = () => { d.close(); aiConfig(); };
-  d.querySelector('#ago').onclick = async () => {
-    const st = d.querySelector('#ast'); st.textContent = 'Resumindo…'; d.querySelector('#ago').disabled = true; const nid = V.note;
-    try {
-      const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-        body: JSON.stringify({ model: cfg.model || AI_MODEL, max_tokens: 2000, messages: [{ role: 'user', content: aiPrompt(text) }] }) });
-      if (!r.ok) { const m = r.status === 401 ? 'Chave inválida.' : r.status === 429 ? 'Limite de uso atingido, tente de novo em instantes.' : 'O serviço respondeu com erro ' + r.status + '.'; throw new Error(m); }
-      const j = await r.json(); const md = (j.content || []).map(x => x.text || '').join('').trim(); if (!md) throw new Error('Resposta vazia.');
-      d.close(); if (V.note !== nid || !$('#ed')) return say('O resumo ficou pronto, mas você trocou de nota.');
-      setTimeout(() => { const e2 = $('#ed'); e2.focus(); const rg = document.createRange(); rg.selectNodeContents(e2); rg.collapse(false); const s2 = getSelection(); s2.removeAllRanges(); s2.addRange(rg); lastRange = rg.cloneRange();
-        cmd('insertHTML', '<h2>Resumo da reunião (IA)</h2>' + fromMd(md) + '<div><br></div>'); }, 60);
-    } catch (e) { st.textContent = 'Erro: ' + (e.message || e); d.querySelector('#ago').disabled = false; }
-  };
-}
 function linkPicker() {
   const d = askDlg(`<h3>Link para outra nota</h3><input id="lq" placeholder="Buscar nota" style="width:100%;padding:8px;margin:4px 0"><div id="ll" style="max-height:240px;overflow:auto"></div><br><button data-no>Cancelar</button>`, () => { });
   const draw = () => { const q = d.querySelector('#lq').value.toLowerCase(); const a = live().filter(n => n.id !== V.note && !n.locked && title(n).toLowerCase().includes(q)).slice(0, 30);
@@ -634,7 +604,7 @@ function proDlg() {
     <button class="btnr" data-ok>OK</button>`, x => {
     const v = x.querySelector('#pron').checked; if (v === on) return;
     try { localStorage.setItem(PRO_KEY, v ? '1' : '0'); } catch (e) { }
-    if (v) loadPro(); else location.reload();
+    if (v) { if (window.BeliscoPro) BeliscoPro.addNewButton(); else loadPro(); } else location.reload();
   });
 }
 
@@ -826,7 +796,7 @@ function bind() {
     if (id === 'bclip') $('#afile').click();
     if (id === 'bmic') toggleMic();
     if (id === 'bpen') newSketch();
-    if (id === 'bsum') summarize();
+    if (id === 'bsum') Resumo.abrir();
     if (id === 'bsrc') toggleSrc();
     if (id === 'bpurge') { yes('Apagar de vez? A nota sai da lixeira, mas continua nas cópias de segurança por algumas semanas.').then(ok => { if (ok) { purge([n.id]); V.note = null; persist(); refresh(); } }); }
     if (id === 'bpin') { n.pinned = !n.pinned; persist(); refresh(); }
@@ -837,7 +807,7 @@ function bind() {
   });
   M.addEventListener('change', async e => { const n = getNote(V.note);
     if (e.target.id === 'fsel') { n.folder = e.target.value || null; persist(); refresh(); }
-    if (e.target.id === 'afile' && e.target.files[0]) { const f = e.target.files[0]; if (f.size > 25 * 1048576) { say('Arquivo grande demais (limite de 25 MB por anexo).'); return; } await addAtt('file', f, f.name); }
+    if (e.target.id === 'afile' && e.target.files[0]) { const f = e.target.files[0]; if (f.size > 25 * 1048576) { say('Arquivo grande demais (limite de 25 MB por anexo).'); return; } await addAtt(Resumo.tipo(f, '', f.name) === 'audio' ? 'audio' : 'file', f, f.name); }
     if (e.target.id === 'file' && e.target.files[0]) { const u = await shrink(e.target.files[0]); cmd('insertImage', u); } });
   M.addEventListener('keydown', e => { if (e.target.id === 'pw' && e.key === 'Enter') unlock(getNote(V.note)); });
 }

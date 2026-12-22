@@ -737,7 +737,7 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
   });
   // botao "Nova viagem" na barra da lista
   function addNewButton() { const sb = $('#sb'); if (sb && !$('#pnew')) $('#new').insertAdjacentHTML('beforebegin', '<button id="pnew" title="Nova viagem (Belisco Pro)">✈</button>'); }
-  addNewButton();
+  if (proOn()) addNewButton(); // o resumo com IA tambem carrega este arquivo, com o Pro desligado
   const st = document.createElement('style');
   st.textContent = `.pform [hidden]{display:none!important}.tripc{width:100%;border-collapse:collapse;font-size:13px;margin-top:14px}.tripc th,.tripc td{border-bottom:1px solid var(--bd);padding:5px 6px;text-align:left}.tripc th{font-size:11px;color:var(--tx2);font-weight:600}.tripc .num,.tripc th.num{text-align:right;white-space:nowrap}.trip tr.over td{background:color-mix(in srgb,var(--err) 9%,transparent)}.trip-ex{margin-top:10px;padding:8px 10px;border:1px solid var(--err);border-radius:8px;font-size:13px}.trip-ex div{margin-top:6px}.trip-ex small{color:var(--tx2)}
   #tripbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--bd)}#tripbar button{padding:6px 10px;border-radius:8px}#cgo:disabled{opacity:.4;cursor:not-allowed}#tripbar #pia.iaon{color:var(--ac,#D7263D);font-weight:600}
@@ -750,6 +750,6 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
   .prow{display:flex;gap:8px}.prow label{flex:1;min-width:0}.pinfo{font-size:13px;color:var(--tx2)}.praw{font-size:12px;margin:6px 0}.praw pre{white-space:pre-wrap;max-height:180px;overflow:auto;background:var(--bg2);padding:6px;border-radius:6px;font-size:11px;user-select:text}.pthumb{max-height:160px;max-width:100%;border-radius:6px;display:block;margin:4px auto}`;
   document.head.appendChild(st);
 
-  window.BeliscoPro = { excessos, porCat, limDlg, newTrip, addMany, part, aiJson, aiDlg, pdfReport, scanQrLive, readQr, parseQr, readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
+  window.BeliscoPro = { pdfjs, excessos, porCat, limDlg, newTrip, addMany, part, aiJson, aiDlg, pdfReport, scanQrLive, readQr, parseQr, readReceipt, onRender, addNewButton, parse, csv, xlsx, tripHtml, totals, num };
   if (V.note) refresh();
 })();

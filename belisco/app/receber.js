@@ -11,7 +11,7 @@ const Receber = (() => {
     const txt = [x.text, x.url && !(x.text || '').includes(x.url) ? x.url : ''].filter(Boolean).join('\n'); if (txt) corpo.push(...txt.split(/\r?\n/).map(l => `<div>${link(l) || '<br>'}</div>`));
     for (const f of x.files) {
       if (/^image\//.test(f.type)) { try { corpo.push(`<div><img src="${await shrink(f)}"></div>`); continue; } catch (e) { } }
-      const id = uid(); await putAtt(id, f, null); corpo.push(`<div class="att" contenteditable="false" data-att="${id}" data-kind="file" data-name="${esc(f.name || 'arquivo')}"></div>`);
+      const id = uid(); await putAtt(id, f, null); corpo.push(`<div class="att" contenteditable="false" data-att="${id}" data-kind="${Resumo.tipo(f, '', f.name) === 'audio' ? 'audio' : 'file'}" data-name="${esc(f.name || 'arquivo')}"></div>`);
     }
     const html = clean(corpo.join('') + '<div><br></div>');
     if (alvo) { alvo.html = (alvo.html || '') + html; alvo.updated = Date.now(); openNote(alvo); return alvo; }

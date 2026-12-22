@@ -39,6 +39,7 @@
      "name": "files",
      "accept": [
       "image/*",
+      "audio/*",
       "application/pdf",
       ".pdf",
       "text/plain",
