@@ -833,7 +833,8 @@ function settings() {
       <p id="gerr" style="color:var(--err)"></p></div>
     <p style="color:var(--tx2)">Seus dados:</p>
     <button id="exp">Cópias de segurança…</button> <button id="imp">Importar .json ou .md</button> <input id="impf" type="file" accept=".json,.md,.markdown,.txt" multiple hidden>
-    <button id="expmd">Exportar todas em Markdown</button><hr><b>Cofre (Obsidian e outros)</b><br><button id="vex">Exportar cofre (.zip)</button> <button id="vim">Importar pasta…</button> <button id="viz">Importar .zip…</button><input id="vdir" type="file" webkitdirectory multiple hidden><input id="vzip" type="file" accept=".zip" hidden><hr> <button id="aic">Chave de IA (resumos)…</button><br><br><button data-no class="btnr">Fechar</button>`, () => { });
+    <button id="expmd">Exportar todas em Markdown</button><hr><b>Cofre (Obsidian e outros)</b><br><button id="vex">Exportar cofre (.zip)</button> <button id="vim">Importar pasta…</button> <button id="viz">Importar .zip…</button><input id="vdir" type="file" webkitdirectory multiple hidden><input id="vzip" type="file" accept=".zip" hidden><hr> <button id="aic">Chave de IA (resumos)…</button><div id="nvr"></div><button data-no class="btnr">Fechar</button>`, () => { });
+  Novo.rodape(d.querySelector('#nvr'));
   const redir = location.origin + location.pathname;
   // ID do Google embutido: o de computador (Tauri) ou o da versao web publicada (config.js de cada versao).
   const DEF_GID = DEF_GID0;
@@ -1378,7 +1379,7 @@ async function init() {
   bind(); V.note = (visible().sort((a, b) => b.updated - a.updated)[0] || {}).id || null; refresh();
   $('#bside').onclick = goBack; if (matchMedia('(pointer:coarse)').matches) $('#q').placeholder = 'Buscar';
   if (proOn()) loadPro();
-  Copias.iniciar(); Receber.ver(); document.addEventListener('visibilitychange', () => { if (!document.hidden) Receber.ver(); });
+  Copias.iniciar(); Novo.iniciar(); Receber.ver(); document.addEventListener('visibilitychange', () => { if (!document.hidden) Receber.ver(); });
   Sync.start(); Shared.start(); Shared.fromDrive();
   drainInbox(); if (bus) bus.onmessage = () => drainInbox(); addEventListener('focus', drainInbox); document.addEventListener('visibilitychange', () => { if (!document.hidden) drainInbox(); });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });

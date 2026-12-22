@@ -1,0 +1,7 @@
+{
+ "versao": "0.7.1",
+ "novidades": [
+  "Aviso quando sai uma versão nova, com o que mudou.",
+  "Número da versão visível em \"Sincronização e dados\"."
+ ]
+}
