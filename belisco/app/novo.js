@@ -3,6 +3,7 @@
    Na Framboesa OS olha o repositorio do sistema, porque la quem atualiza e o "Atualizacoes".
    Web: ja abre sempre na ultima versao; aqui so mostra o que mudou. Mudou a versao? Acrescente em NOVIDADES (o build-site.js gera o versao.json daqui). */
 const NOVIDADES = {
+  '0.8.1': ['Fim das notas "(conflito)" ao lançar recibos em sequência ou usar dois aparelhos: o Belisco junta as mudanças na mesma nota.', 'As cópias "(conflito)" que não têm nada a mais que a original vão sozinhas para a lixeira.', 'O app instalado e o navegador do mesmo celular não atrapalham mais um ao outro.'],
   '0.8.0': ['Belisco Pro: gasto por categoria em cada viagem.', 'Belisco Pro: limites por categoria (por dia, por diária ou na viagem), com aviso e justificativa.', 'O PDF e a planilha trazem o resumo, o que passou do limite e as justificativas.'],
   '0.7.1': ['Aviso quando sai uma versão nova, com o que mudou.', 'Número da versão visível em "Sincronização e dados".'],
   '0.7.0': ['Cópias de segurança automáticas, com restauração.', 'Compartilhar direto de outros apps (Android).', 'Abre sem internet já depois da primeira visita.'],
@@ -10,7 +11,7 @@ const NOVIDADES = {
 const Novo = (() => {
   const VER = Object.keys(NOVIDADES)[0], CFG = 'nv-cfg', DIA = 864e5;
   const SITE = 'https://pereirucho.github.io/belisco/', APT = 'https://pereirucho.github.io/framboesa-os-apt/dists/estavel/main/binary-amd64/Packages';
-  const T = () => window.__TAURI__ && window.__TAURI__.core, ok = v => /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v);
+  const MAC = typeof navigator !== 'undefined' && /Macintosh/.test(navigator.userAgent || ''), T = () => window.__TAURI__ && window.__TAURI__.core, ok = v => /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v);
   const maior = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
   const cfg = async () => (await kvGet(CFG)) || {};
   let info = null; const quem = async () => info || (info = T() ? await T().invoke('app_info').catch(() => ({ version: VER, fos: false })) : { version: VER, fos: false });
@@ -22,7 +23,8 @@ const Novo = (() => {
   async function procurar() {
     const i = await quem(); let v = null, lista = [];
     if (i.fos) v = doApt(await buscar(APT));
-    else { const o = JSON.parse(await buscar(SITE + 'versao.json')); if (o && ok(o.versao)) { v = o.versao; if (Array.isArray(o.novidades)) lista = o.novidades.filter(x => typeof x === 'string').slice(0, 8).map(x => x.slice(0, 200)); } }
+    else { const o = JSON.parse(await buscar(SITE + 'versao.json')); if (o && ok(o.versao)) { v = MAC && ok(o.mac) ? o.mac : o.versao; // o instalador do Mac nem sempre sai junto
+      if (Array.isArray(o.novidades)) lista = o.novidades.filter(x => typeof x === 'string').slice(0, 8).map(x => x.slice(0, 200)); } }
     if (!v) throw new Error('resposta inesperada'); return maior(v, i.version) ? { v, lista } : null;
   }
   const ul = l => l.length ? `<ul style="padding-left:18px;margin:8px 0">${l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';

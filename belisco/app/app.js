@@ -137,13 +137,47 @@ async function kvDel(k) {
   const t = SECRET.has(k) && vault(); if (t) { try { await t.invoke('secret_set', { name: k, value: null }); } catch (e) { } }
   return kvDel0(k);
 }
-const Adapters = { local: { name: 'Só neste aparelho', load: () => kvGet('state'), save: s => kvSet('state', s) } };
+/* O navegador, o app instalado e o app da loja usam o MESMO armazenamento, cada um com sua copia das notas na memoria.
+   'state-w' diz quem gravou por ultimo: se foi outra janela, junta antes de gravar, para uma nao desfazer o que a outra fez. */
+let janela = null, filaS = Promise.resolve();
+const Adapters = { local: { name: 'Só neste aparelho',
+  async load() { janela = await kvGet('state-w') || null; return kvGet('state'); },
+  save: s => (filaS = filaS.catch(() => { }).then(async () => { if (s === S) await juntarJanela(); const w = uid(); await kvSet('state', s); await kvSet('state-w', w); janela = w; })) } };
+/* Troca o conteudo da nota SEM trocar o objeto: uma janela aberta (conferir recibo, limites) guarda a referencia da nota, da viagem ou
+   do lancamento, e o que ela gravar depois tem de cair na nota de verdade, nao numa copia que a sincronizacao ja substituiu. */
+function trocaNota(n, novo) {
+  const o = JSON.parse(JSON.stringify(novo)), t = n.trip, zera = x => Object.keys(x).forEach(k => delete x[k]), m = new Map(((t && t.items) || []).map(i => [i.id, i]));
+  zera(n); Object.assign(n, o); delete keys[n.id]; delete plain[n.id];
+  if (t && o.trip) { const it = (o.trip.items || []).map(x => { const y = m.get(x.id); if (!y) return x; zera(y); return Object.assign(y, x); }); zera(t); Object.assign(t, o.trip); t.items = it; n.trip = t; }
+  return n;
+}
+// a nota aberta mudou por fora: redesenha e devolve o cursor ao mesmo lugar
+function redesenhaAberta() {
+  const ed = $('#ed'), foco = ed && ed.matches(':focus'), s = getSelection(); let pos = -1; const y = ed ? ed.scrollTop : 0;
+  if (foco && s.rangeCount && ed.contains(s.anchorNode)) { const q = document.createRange(); q.selectNodeContents(ed); q.setEnd(s.anchorNode, s.anchorOffset); pos = q.toString().length; }
+  renderSide(); renderList(); renderMain(); const e2 = $('#ed'); if (!e2) return; e2.scrollTop = y; if (!foco) return; e2.focus({ preventScroll: true });
+  if (pos >= 0) { const w = document.createTreeWalker(e2, NodeFilter.SHOW_TEXT); let k; while ((k = w.nextNode())) { if (pos <= k.length) { s.collapse(k, pos); break; } pos -= k.length; } }
+}
+async function juntarJanela() {
+  const w = await kvGet('state-w') || null; if (w === janela) return false; const o = await kvGet('state'); janela = w; if (!o || !Array.isArray(o.notes)) return false;
+  const la = new Map(o.notes.map(n => [n.id, n])), fora = new Set([...(S.purged || []), ...(o.purged || [])]);
+  S.notes = S.notes.filter(n => !fora.has(n.id) && (la.has(n.id) || !(n.sv && n.updated === n.su))); // sumiu la e ja estava na nuvem: foi apagada
+  for (const b of o.notes) {
+    if (fora.has(b.id)) continue; const i = S.notes.findIndex(x => x.id === b.id), a = S.notes[i];
+    if (i < 0) S.notes.push(b); else if ((b.updated || 0) > (a.updated || 0)) trocaNota(a, b);
+    else if (b.sv && b.sv !== a.sv && !(+a.sv > +b.sv)) ['sv', 'su', 'sh', 'ph'].forEach(k => { if (b[k] === undefined) delete a[k]; else a[k] = b[k]; });
+  }
+  const une = (x, y) => [...(x || []), ...(y || []).filter(k => !(x || []).some(z => z.id === k.id))];
+  S.folders = une(S.folders, o.folders); S.smart = une(S.smart, o.smart); S.purged = [...new Set([...(S.purged || []), ...(o.purged || [])])];
+  if (o.sync && o.sync.provider !== 'local') { if (!S.sync || S.sync.provider === 'local') S.sync = o.sync; else S.sync.atts = { ...(o.sync.atts || {}), ...(S.sync.atts || {}) }; }
+  return true;
+}
 let S = { folders: [], smart: [], notes: [], provider: 'local', sort: 'updated' };
 let V = { sel: { type: 'all', id: null }, note: null, q: '' };
 const keys = {}, plain = {}; // senhas e texto aberto das notas bloqueadas (so em memoria)
 const htmlOf = n => n.locked ? (plain[n.id] || '') : n.html;
 let saveT = 0;
-const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => { Adapters.local.save(S); if (typeof Sync !== 'undefined') Sync.schedule(); if (typeof Shared !== 'undefined') Shared.schedule(); }, 300); };
+const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => { saveT = 0; Adapters.local.save(S); if (typeof Sync !== 'undefined') Sync.schedule(); if (typeof Shared !== 'undefined') Shared.schedule(); }, 300); };
 
 /* ---------------- utilitarios ---------------- */
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -858,7 +892,7 @@ function settings() {
     c.provider = sel; if (fo) c.folder = id; else c.clientId = id; c.encrypt = d.querySelector('#genc').checked; Sync.pass = null; Sync.ad = null;
     d.querySelector('#gerr').textContent = '';
     try { if (!window.FOS_TEST_ADAPTER) await Sync.adapter().connect(); } catch (e) { d.querySelector('#gerr').textContent = e.message; c.provider = prev; c.clientId = oldCid; c.folder = oldFolder; Sync.ad = null; return; }
-    if (prev !== sel || oldId !== id) { /* outra conta ou outro servico: os marcadores de versao antigos nao valem mais */ S.notes.forEach(n => { delete n.sv; delete n.su; }); c.atts = {}; delete c.mv; delete c.mh; }
+    if (prev !== sel || oldId !== id) { /* outra conta ou outro servico: os marcadores de versao antigos nao valem mais */ S.notes.forEach(n => ['sv', 'su', 'sh', 'ph'].forEach(k => delete n[k])); c.atts = {}; delete c.mv; delete c.mh; }
     persist(); d.close(); Sync.run(); Sync.start(); };
   d.querySelector('#vex').onclick = () => { d.close(); exportVault(); };
   d.querySelector('#vim').onclick = () => d.querySelector('#vdir').click();
@@ -879,7 +913,7 @@ function settings() {
 /* ---------------- sincronizacao ----------------
    Adaptador = { list() -> [{name, version}], get(name) -> texto, put(name, texto) -> version, del(name) }
    Arquivos remotos: meta.json (pastas e pastas inteligentes), n-<id>.json (nota), a-<id>.json (anexo). */
-const purge = ids => { const set = new Set(ids); S.notes = S.notes.filter(n => !set.has(n.id)); S.purged = [...new Set([...(S.purged || []), ...ids])]; };
+const purge = ids => { const set = new Set(ids); ids.forEach(id => kvDel('sb:' + id)); S.notes = S.notes.filter(n => !set.has(n.id)); S.purged = [...new Set([...(S.purged || []), ...ids])]; };
 const blobToB64 = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result.split(',')[1] || ''); f.readAsDataURL(b); });
 const b64ToBlob = async (b, type) => (await fetch('data:' + (type || 'application/octet-stream') + ';base64,' + b)).blob();
 const attIds = html => [...(html || '').matchAll(/data-att="([^"]+)"/g)].map(m => m[1]);
@@ -1024,21 +1058,50 @@ const Sync = {
   },
   async wrap(text) { const c = this.cfg(); if (!c.encrypt) return text; if (!this.pass) { this.pass = await ask('Senha da nuvem (para criptografar suas notas)', '', 'password'); if (!this.pass) throw new Error('Sincronização cancelada: falta a senha da nuvem.'); } const o = {}; await enc(o, text, this.pass); return JSON.stringify({ fosenc: 1, ...o.lock }); },
   async unwrap(text) { let j = null; try { j = JSON.parse(text); } catch (e) { } if (!j || !j.fosenc) return text; if (!this.pass) { this.pass = await ask('Senha da nuvem', '', 'password'); if (!this.pass) throw new Error('Sincronização cancelada: falta a senha da nuvem.'); } try { return await dec({ lock: j }, this.pass); } catch (e) { this.pass = null; throw new Error('Senha da nuvem incorreta.'); } },
+  // so uma janela sincroniza por vez (navegador, app instalado e app da loja dividem o mesmo armazenamento)
   async run() {
-    if (!this.on() || this.busy) return; this.busy = true; this.say('Sincronizando…');
+    if (!this.on() || this.busy) return; this.busy = true;
+    try { if (navigator.locks) await navigator.locks.request('belisco-sync', { ifAvailable: true }, l => l ? this.roda() : this.schedule()); else await this.roda(); } finally { this.busy = false; }
+  },
+  async resumo(t) { return b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))).slice(0, 22); },
+  corpo(n) { const { sv, su, sh, ph, ...r } = n; return JSON.stringify(r); },
+  async guardaBase(n) { if (n.locked) await kvDel('sb:' + n.id); else await kvSet('sb:' + n.id, JSON.parse(this.corpo(n))); },
+  async roda() {
+    this.say('Sincronizando…');
     const c = this.cfg(); c.nv = c.nv || {}; c.ns = c.ns || {}; c.atts = c.atts || {};
     try {
+      if (await juntarJanela()) redesenhaAberta();
       const ad = this.adapter(), remote = await ad.list(), rmap = new Map(remote.map(f => [f.name, f.version]));
-      let changed = false; const done = new Set();
+      let changed = false, aberta = false; const done = new Set();
       // O Google Drive numera as versoes (1, 2, 3...) e a listagem pode atrasar alguns segundos depois de gravar: uma versao
       // MENOR que a que este aparelho acabou de gravar nao e mudanca de outro aparelho (antes isso criava notas "(conflito)").
       const newer = (rv, sv) => { if (rv === undefined) return false; if (!sv) return true; const a = +rv, b = +sv; return isFinite(a) && isFinite(b) && String(a) === String(rv) && String(b) === String(sv) ? a > b : rv !== sv; };
       const attList = o => o.locked ? (o.atts || []) : attIds(o.html);
-      const pushNote = async n => { const u0 = n.updated, { sv, su, ...rest } = n; for (const a of attList(rest)) { if (c.atts[a]) continue; const b = await kvGet('att:' + a); if (!b) continue; await ad.put('a-' + a + '.json', await this.wrap(JSON.stringify({ type: b.type, b64: await blobToB64(b) }))); c.atts[a] = 1; }
-        const v = await ad.put('n-' + n.id + '.json', await this.wrap(JSON.stringify(rest))); done.add(n.id); n.sv = v; n.su = u0; }; // se a nota mudou durante o envio, u0 != updated e ela vai de novo na proxima rodada
-      const pullNote = async (id, v) => { const o = JSON.parse(await this.unwrap(await ad.get('n-' + id + '.json')));
+      const salva = () => Adapters.local.save(S);
+      /* O que decide se houve mudanca em outro aparelho e o CONTEUDO, nao o numero da versao: o Google aumenta o numero sozinho, e o
+         Android pode pausar o app antes da resposta do envio chegar. sh = resumo do ultimo conteudo igual dos dois lados;
+         ph = resumo do que esta sendo enviado, gravado ANTES do envio. */
+      const pushNote = async n => { const u0 = n.updated; for (const a of attList(n)) { if (c.atts[a]) continue; const b = await kvGet('att:' + a); if (!b) continue; await ad.put('a-' + a + '.json', await this.wrap(JSON.stringify({ type: b.type, b64: await blobToB64(b) }))); c.atts[a] = 1; await salva(); }
+        if (n.updated !== u0) return this.schedule(); // mudou durante o envio dos anexos: vai inteira na proxima rodada
+        const txt = this.corpo(n), foto = JSON.parse(txt), h = await this.resumo(txt); n.ph = h; await salva();
+        const v = await ad.put('n-' + n.id + '.json', await this.wrap(txt)), m = getNote(n.id) || n; done.add(n.id); m.sv = v; m.su = u0; m.sh = h; delete m.ph; await this.guardaBase(foto); await salva(); }; // se a nota mudou durante o envio, su != updated e ela vai de novo
+      const baixa = async id => { const txt = await this.unwrap(await ad.get('n-' + id + '.json')), o = JSON.parse(txt); ['sv', 'su', 'sh', 'ph'].forEach(k => delete o[k]);
         for (const a of attList(o)) { const loc = await kvGet('att:' + a); if (loc && isEncAtt(loc) === !!o.locked) continue; if (!rmap.has('a-' + a + '.json')) continue; const j = JSON.parse(await this.unwrap(await ad.get('a-' + a + '.json'))); await kvSet('att:' + a, await b64ToBlob(j.b64, j.type)); c.atts[a] = 1; }
-        done.add(id); o.sv = v; o.su = o.updated; const i = S.notes.findIndex(x => x.id === id); if (i >= 0) S.notes[i] = o; else S.notes.push(o); changed = true; };
+        return { o, h: await this.resumo(txt) }; };
+      const poe = async (o, v, h) => { done.add(o.id); await this.guardaBase(o); o.sv = v; o.su = o.updated; o.sh = h; const n = getNote(o.id); if (n) trocaNota(n, o); else S.notes.push(o); changed = true; if (o.id === V.note) aberta = true; };
+      const pullNote = async (id, v) => { const { o, h } = await baixa(id); if (getNote(id)) return decide(id, v, o, h); await poe(o, v, h); };
+      const decide = async (id, v, o, h) => {
+        const n = getNote(id); if (!n) return;
+        if (h === n.sh || (n.ph && h === n.ph)) { // e o que este aparelho mandou: so o numero mudou
+          n.sv = v; if (h === n.ph) { n.sh = h; delete n.ph; if (this.corpo(n) === JSON.stringify(o)) n.su = n.updated; await this.guardaBase(o); } if (n.updated !== n.su) await pushNote(n); return; }
+        if (V.note === id && Date.now() - (V.typing || 0) < 2500) { this.schedule(); return; } // comecou a digitar enquanto baixava
+        if (n.updated === n.su) { await poe(o, v, h); return; }
+        if (this.corpo(n) === JSON.stringify(o)) { n.sv = v; n.su = n.updated; n.sh = h; delete n.ph; await this.guardaBase(o); return; }
+        const j = juntarNotas(await kvGet('sb:' + id), n, o);
+        if (j) { j.sv = v; j.su = 0; j.sh = h; await this.guardaBase(o); const igual = j.html === n.html; trocaNota(n, j); changed = true; if (id === V.note && !igual) aberta = true; await pushNote(n); return; }
+        // nota com senha mudada nos dois lados: nao da para ler nem juntar, entao guarda as duas
+        const copy = JSON.parse(JSON.stringify(n)); copy.id = uid(); ['sv', 'su', 'sh', 'ph', 'share'].forEach(k => delete copy[k]); copy.conflict = true; copy.updated = Date.now();
+        if (!copy.locked) copy.html = copy.html.replace(/<h1>([^<]*)<\/h1>/, '<h1>$1 (conflito)</h1>'); else copy.title = (copy.title || 'Nota') + ' (conflito)'; S.notes.push(copy); await poe(o, v, h); await pushNote(copy); };
       // aparelho novo: descarta as notas de boas-vindas ainda intocadas antes de receber as da nuvem
       if (rmap.size && S.notes.every(n => n.seed && n.updated === n.created) && S.folders.every(f => f.seed)) { S.notes = []; S.folders = []; S.smart = []; c.mh = JSON.stringify({ folders: [], smart: [] }); changed = true; }
       // apagados de vez neste aparelho
@@ -1048,10 +1111,8 @@ const Sync = {
       for (const id of rids) {
         const rv = rmap.get('n-' + id + '.json'), n = getNote(id);
         if (!n) { await pullNote(id, rv); continue; }
-        const rch = newer(rv, n.sv), lch = n.updated !== n.su;
-        if (rch && lch) { const copy = JSON.parse(JSON.stringify(n)); copy.id = uid(); delete copy.sv; delete copy.su; delete copy.share; copy.conflict = true; copy.updated = Date.now(); if (!copy.locked) copy.html = copy.html.replace(/<h1>([^<]*)<\/h1>/, '<h1>$1 (conflito)</h1>'); else copy.title = (copy.title || 'Nota') + ' (conflito)'; S.notes.push(copy); await pullNote(id, rv); await pushNote(copy); }
-        else if (rch) await pullNote(id, rv);
-        else if (lch) await pushNote(n);
+        if (V.note === id && Date.now() - (V.typing || 0) < 2500) { this.schedule(); continue; } // digitando nela agora: espera a pausa
+        if (newer(rv, n.sv)) await pullNote(id, rv); else if (n.updated !== n.su) await pushNote(n);
       }
       for (const n of S.notes.slice()) { if (rids.has(n.id) || done.has(n.id)) continue; if (n.sv) { if (n.updated !== n.su) await pushNote(n); else { S.notes = S.notes.filter(x => x !== n); changed = true; } } else await pushNote(n); }
       // pastas e pastas inteligentes
@@ -1065,9 +1126,8 @@ const Sync = {
         else if (lch) await push(); }
       c.last = Date.now(); await Adapters.local.save(S);
       this.say('Sincronizado às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
-      if (changed) { const cur = getNote(V.note); if (!cur) V.note = null; const ed = $('#ed'); if (!ed || !ed.matches(':focus')) refresh(); else { renderSide(); renderList(); } }
-    } catch (e) { this.say('Erro: ' + (e && e.message || e), true); }
-    this.busy = false;
+      if (changed) { const cur = getNote(V.note); if (!cur) V.note = null; const ed = $('#ed'); if (!ed || !ed.matches(':focus')) refresh(); else if (aberta) redesenhaAberta(); else { renderSide(); renderList(); } }
+    } catch (e) { this.say('Erro: ' + (e && e.message || e), true); await Adapters.local.save(S).catch(() => { }); }
   },
   schedule() { if (!this.on()) return; clearTimeout(this.timer); this.timer = setTimeout(() => this.run(), 5000); },
   start() { if (this.started) return; this.started = true; setInterval(() => this.run(), 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) this.run(); }); addEventListener('online', () => this.run()); this.run(); },
@@ -1134,6 +1194,37 @@ const fixLists = h => { // item de lista que ficou solto (a lista foi apagada do
     else cur = null;
   }
   d.querySelectorAll('ul:empty,ol:empty').forEach(e => e.remove()); return d.innerHTML; };
+
+/* --- juntar duas versoes da mesma nota (base = a ultima que os dois lados tinham igual; pode faltar) --- */
+const jeq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function campos3(b, l, r, novo, fora) { // campo a campo: vale o lado que mudou; se os dois mudaram, o deste aparelho (ou, sem base, o mais novo)
+  const o = {}; for (const k of new Set([...Object.keys(r), ...Object.keys(l)])) { if (fora.includes(k)) continue; const v = !b ? (l[k] === undefined ? r[k] : r[k] === undefined ? l[k] : novo ? l[k] : r[k]) : jeq(l[k], b[k]) ? r[k] : l[k]; if (v !== undefined) o[k] = v; } return o;
+}
+function lista3(b, l, r, id) { // itens com identificador: ninguem perde o que o outro lancou; apagado de um lado e intacto no outro some
+  const m = a => new Map((a || []).map(x => [id(x), x])), B = m(b), L = m(l), R = m(r), out = [];
+  for (const k of new Set([...R.keys(), ...L.keys()])) { const x = B.get(k), y = L.get(k), z = R.get(k);
+    if (y && z) out.push(x ? (jeq(y, x) ? z : y) : y); else { const v = y || z; if (!x || !jeq(v, x)) out.push(v); } }
+  return out;
+}
+function juntarNotas(b, l, r) { // null = nao da para juntar (nota com senha)
+  if (l.locked || r.locked) return null; const novo = (l.updated || 0) >= (r.updated || 0);
+  const o = campos3(b, l, r, novo, ['html', 'trip', 'updated', 'sv', 'su', 'sh', 'ph', 'share', 'conflict']); o.updated = Math.max(Date.now(), (l.updated || 0) + 1, (r.updated || 0) + 1);
+  if (l.share) o.share = l.share; if (l.conflict) o.conflict = l.conflict;
+  let hb = b ? b.html || '' : '', hl = l.html || '', hr = r.html || '', tb = null, rec = null;
+  if (l.trip || r.trip) { // viagem: os lancamentos sao juntados um a um e a tabela e refeita; os comprovantes, idem
+    const t = [b, l, r].map(n => (n && n.trip) || null), T = campos3(t[0], t[1] || {}, t[2] || {}, novo, ['items']);
+    T.items = lista3(t[0] && t[0].items, t[1] && t[1].items, t[2] && t[2].items, x => x.id).sort((x, y) => (x.date || '').localeCompare(y.date || '')); o.trip = T;
+    const abre = h => { const d = tmp(h), a = d.querySelector('.trip'), c = d.querySelector('.trip-rec'), at = c ? [...c.querySelectorAll('.att')].map(e => ({ id: e.dataset.att, item: e.dataset.item || '', h: e.outerHTML })) : []; const th = a ? a.outerHTML : ''; if (a) a.outerHTML = '<div class="trip"></div>'; if (c) c.outerHTML = '<div class="trip-rec"></div>'; return [d.innerHTML, th, at]; };
+    const x = b ? abre(hb) : ['', '', []], y = abre(hl), z = abre(hr); hb = x[0]; hl = y[0]; hr = z[0]; tb = z[1] || y[1];
+    const vivos = new Set(T.items.map(i => i.id)); rec = lista3(b ? x[2] : null, y[2], z[2], e => e.id).filter(e => !e.item || vivos.has(e.item)).map(e => e.h).join('');
+  }
+  if (!b && hl !== hr) { const A = htmlTokens(hl), B = htmlTokens(hr); o.html = B.every(t => A.includes(t)) ? hl : A.every(t => B.includes(t)) ? hr : merge3('', hl, hr); }
+  else o.html = merge3(hb, hl, hr);
+  if (o.trip) { const d = tmp(o.html); const un = q => [...d.querySelectorAll(q)].forEach((e, i) => { if (i) e.remove(); }); un('.trip'); un('.trip-rec');
+    const a = d.querySelector('.trip'), c = d.querySelector('.trip-rec'); if (c) c.outerHTML = '<div class="trip-rec" contenteditable="false">' + rec + '</div>';
+    if (a) { a.outerHTML = window.BeliscoPro ? BeliscoPro.tripHtml(o) : tb; const k = d.querySelector('.trip'); if (k && !window.BeliscoPro) k.dataset.refazer = '1'; } o.html = d.innerHTML; }
+  return o;
+}
 
 /* --- editar juntos: arquivo no Google Drive --- */
 // 0.4: so os arquivos que o Belisco criou ou que a pessoa escolheu no seletor do Google (escopo nao sensivel)
@@ -1363,6 +1454,15 @@ function renderQuick() {
   ed.addEventListener('click', e => { const li = e.target.closest('ul.todos > li'); if (li && e.clientX - li.getBoundingClientRect().left < 26) li.classList.toggle('done'); });
 }
 
+// copias "(conflito)" criadas por engano ate a 0.8.0: vai para a lixeira a que nao tem NADA que ja nao esteja na nota original. As outras ficam.
+function limpaConflitos() {
+  const partes = n => { const d = tmp((n.html || '').replace(/ \(conflito\)/g, '')), a = [...d.querySelectorAll('.att')].map(e => e.dataset.att); d.querySelectorAll('.trip,.trip-rec').forEach(e => e.remove());
+    return new Set([...htmlTokens(d.innerHTML), ...a.map(x => 'att:' + x), ...((n.trip || {}).items || []).map(x => JSON.stringify(x))]); }; let q = 0;
+  for (const c of S.notes) { if (!c.conflict || c.deleted || c.locked) continue; const pc = [...partes(c)];
+    const o = S.notes.find(n => n !== c && !n.deleted && !n.locked && n.created === c.created && !n.conflict && (() => { const po = partes(n); return pc.every(t => po.has(t)); })()); if (o) { c.deleted = true; c.updated = Date.now(); q++; } }
+  if (q) { persist(); refresh(); } return q;
+}
+
 /* ---------------- inicio ---------------- */
 async function init() {
   if (QUICK) { $('#app').innerHTML = ''; renderQuick(); return; }
@@ -1379,6 +1479,9 @@ async function init() {
   bind(); V.note = (visible().sort((a, b) => b.updated - a.updated)[0] || {}).id || null; refresh();
   $('#bside').onclick = goBack; if (matchMedia('(pointer:coarse)').matches) $('#q').placeholder = 'Buscar';
   if (proOn()) loadPro();
+  // ao sair da tela o celular pode encerrar o app a qualquer momento: grava na hora; ao voltar, le o que outra janela gravou
+  document.addEventListener('visibilitychange', async () => { if (document.hidden) { if (saveT) { clearTimeout(saveT); saveT = 0; Adapters.local.save(S); Sync.schedule(); } } else if (await juntarJanela()) { if (!document.querySelector('dialog[open]')) redesenhaAberta(); } });
+  limpaConflitos();
   Copias.iniciar(); Novo.iniciar(); Receber.ver(); document.addEventListener('visibilitychange', () => { if (!document.hidden) Receber.ver(); });
   Sync.start(); Shared.start(); Shared.fromDrive();
   drainInbox(); if (bus) bus.onmessage = () => drainInbox(); addEventListener('focus', drainInbox); document.addEventListener('visibilitychange', () => { if (!document.hidden) drainInbox(); });

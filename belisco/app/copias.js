@@ -71,7 +71,8 @@ const Copias = (() => {
 
   /* ---- nota que acabou de ser bloqueada: as copias antigas nao podem guardar o texto aberto ---- */
   function protegida(n) {
-    const nova = JSON.parse(JSON.stringify(n)); delete nova.sv; delete nova.su;
+    kvDel('sb:' + n.id); // a versao de comparacao da sincronizacao tambem guarda o texto aberto
+    const nova = JSON.parse(JSON.stringify(n)); ['sv', 'su', 'sh', 'ph'].forEach(k => delete nova[k]);
     return vez(async () => {
       const troca = st => { const i = st.notes.findIndex(x => x.id === n.id); if (i < 0 || st.notes[i].locked) return false; st.notes[i] = nova; return true; };
       const l = await idx();
@@ -103,7 +104,7 @@ const Copias = (() => {
       S.folders = une(S.folders, st.folders); S.smart = une(S.smart || [], st.smart); let q = 0; const c = Sync.cfg();
       for (const b of st.notes) {
         if (!set.has(b.id)) continue; const o = JSON.parse(JSON.stringify(b)), i = S.notes.findIndex(x => x.id === b.id), cur = S.notes[i];
-        ['sv', 'su', 'share', 'conflict'].forEach(k => { delete o[k]; if (cur && cur[k] !== undefined) o[k] = cur[k]; });
+        ['sv', 'su', 'sh', 'ph', 'share', 'conflict'].forEach(k => { delete o[k]; if (cur && cur[k] !== undefined) o[k] = cur[k]; });
         o.updated = Math.max(Date.now(), (cur && cur.updated || 0) + 1); // vira a versao mais nova: a sincronizacao envia, sem conflito
         for (const a of attsDe(o)) { const tem = await kvGet('att:' + a); if (tem && isEncAtt(tem) === !!o.locked) continue; const nb = await anexo(a); if (nb) { await kvSet('att:' + a, nb); if (c.atts) delete c.atts[a]; } }
         delete keys[o.id]; delete plain[o.id]; if (i >= 0) S.notes[i] = o; else S.notes.push(o); q++;

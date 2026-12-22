@@ -184,7 +184,7 @@
     const its = tr.items || []; if (!its.length) return '';
     const blocos = porCat(its).map(b => `<table class="tripc"><thead><tr><th>Por categoria (${esc(b.cur)})</th><th class="num">Gasto</th><th class="num">%</th><th>Limite</th></tr></thead><tbody>` + b.cats.map(([c, v]) => {
       const l = limDe(tr, c), vale = l && l.cur === b.cur, passou = vale && ex.some(x => x.cat === c);
-      return `<tr${passou ? ' class="over"' : ''}><td>${esc(c)}</td><td class="num">${money(v, b.cur)}</td><td class="num">${b.tot ? Math.round(v / b.tot * 100) : 0}%</td><td>${vale ? money(l.v, l.cur) + ' ' + PER[l.per] + (passou ? ' ⚠' : ' ✓') : '—'}</td></tr>`; }).join('') + '</tbody></table>').join('');
+      return `<tr${passou ? ' class="over"' : ''}><td>${esc(c)}</td><td class="num">${money(v, b.cur)}</td><td class="num">${b.tot ? Math.round(v / b.tot * 100) : 0}%</td><td>${vale ? money(l.v, l.cur).replace(' ', '\u00a0') + ' ' + PER[l.per] + (passou ? ' ⚠' : ' ✓') : '—'}</td></tr>`; }).join('') + '</tbody></table>').join('');
     return blocos + (ex.length ? `<div class="trip-ex"><b>Acima do limite</b>${ex.map(x => `<div>⚠ ${esc(exTxt(x, tr))}${x.just ? `<br><small>Justificativa: ${esc(x.just)}</small>` : '<br><small>Sem justificativa. Toque na linha do gasto para escrever.</small>'}</div>`).join('')}</div>` : '');
   }
   function tripHtml(n) {
@@ -704,7 +704,7 @@ Use o valor TOTAL efetivamente pago (não subtotal, não tributos). Se um campo 
       <span class="grow"></span><button id="pia" title="Ler os comprovantes com IA (opcional)">Conectar IA</button><button id="ptrip">Dados da viagem</button><button id="plim">Limites</button><button id="pcsv">Exportar</button></div>`);
     refreshBar();
     // viagem feita numa versao antiga: mostra o resumo ja, sem marcar a nota como alterada
-    const b = $('#ed .trip'); if (b && (n.trip.items || []).length && !b.querySelector('.tripc')) b.outerHTML = tripHtml(n);
+    const b = $('#ed .trip'); if (b && (n.trip.items || []).length && (b.dataset.refazer || !b.querySelector('.tripc'))) b.outerHTML = tripHtml(n);
   }
   document.addEventListener('click', e => {
     const n = getNote(V.note);

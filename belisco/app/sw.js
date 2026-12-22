@@ -1,4 +1,4 @@
-const C='belisco-v29',F=['./','index.html','app.css','config.js','purify.js','copias.js','receber.js','novo.js','app.js','pro.js','manifest.webmanifest','icon.svg'];
+const C='belisco-v30',F=['./','index.html','app.css','config.js','purify.js','copias.js','receber.js','novo.js','app.js','pro.js','manifest.webmanifest','icon.svg'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(F)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 // "Compartilhar" de outro app: guarda no banco do Belisco e abre o app, que pergunta o destino (receber.js)
