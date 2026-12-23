@@ -1132,7 +1132,7 @@ const Sync = {
         else if (lch) await push(); }
       c.last = Date.now(); await Adapters.local.save(S);
       this.say('Sincronizado às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
-      if (changed) { const cur = getNote(V.note); if (!cur) V.note = null; const ed = $('#ed'); if (!ed || !ed.matches(':focus')) refresh(); else if (aberta) redesenhaAberta(); else { renderSide(); renderList(); } }
+      if (changed) { const cur = getNote(V.note); if (!cur) V.note = null; const ed = $('#ed'); if (!ed || !ed.matches(':focus')) refresh(); else if (aberta) redesenhaAberta(); else { renderSide(); renderList(); } curaConflitos(); }
     } catch (e) { this.say('Erro: ' + (e && e.message || e), true); await Adapters.local.save(S).catch(() => { }); }
   },
   schedule() { if (!this.on()) return; clearTimeout(this.timer); this.timer = setTimeout(() => this.run(), 5000); },
@@ -1460,13 +1460,21 @@ function renderQuick() {
   ed.addEventListener('click', e => { const li = e.target.closest('ul.todos > li'); if (li && e.clientX - li.getBoundingClientRect().left < 26) li.classList.toggle('done'); });
 }
 
-// copias "(conflito)" criadas por engano ate a 0.8.0: vai para a lixeira a que nao tem NADA que ja nao esteja na nota original. As outras ficam.
-function limpaConflitos() {
-  const partes = n => { const d = tmp((n.html || '').replace(/ \(conflito\)/g, '')), a = [...d.querySelectorAll('.att')].map(e => e.dataset.att); d.querySelectorAll('.trip,.trip-rec').forEach(e => e.remove());
-    return new Set([...htmlTokens(d.innerHTML), ...a.map(x => 'att:' + x), ...((n.trip || {}).items || []).map(x => JSON.stringify(x))]); }; let q = 0;
-  for (const c of S.notes) { if (!c.conflict || c.deleted || c.locked) continue; const pc = [...partes(c)];
-    const o = S.notes.find(n => n !== c && !n.deleted && !n.locked && n.created === c.created && !n.conflict && (() => { const po = partes(n); return pc.every(t => po.has(t)); })()); if (o) { c.deleted = true; c.updated = Date.now(); q++; } }
-  if (q) { persist(); refresh(); } return q;
+/* Copias "(conflito)": so versoes ate a 0.8.0 ainda criam (um computador antigo sincronizando ja basta, e a copia chega em todos os aparelhos).
+   Aqui ela e devolvida para a nota original: o que so existe na copia entra na original, e a copia vai para a lixeira.
+   Se o MESMO lancamento tem dados diferentes nas duas, nao da para saber qual vale: a copia fica, para a pessoa conferir. */
+function curaConflitos() {
+  const igual = (a, b) => ['date', 'val', 'cur', 'cat', 'est', 'pay', 'just'].every(k => (a[k] || '') === (b[k] || '')); let q = 0;
+  for (const c of S.notes) {
+    if (!c.conflict || c.deleted || c.locked || c.id === V.note) continue;
+    const o = S.notes.find(n => n !== c && !n.conflict && !n.deleted && !n.locked && n.created === c.created); if (!o || (o.id === V.note && Date.now() - (V.typing || 0) < 2500)) continue;
+    const io = new Map(((o.trip || {}).items || []).map(i => [i.id, i])); if (((c.trip || {}).items || []).some(i => io.has(i.id) && !igual(io.get(i.id), i))) continue;
+    const l = JSON.parse(JSON.stringify(c)); l.html = (l.html || '').replace(/ \(conflito\)/g, ''); l.updated = 0; const j = juntarNotas(null, o, l); if (!j) continue;
+    const mudou = j.html !== o.html || !jeq(j.trip, o.trip); if (mudou) { ['sv', 'su', 'sh', 'ph'].forEach(k => { if (o[k] !== undefined) j[k] = o[k]; }); trocaNota(o, j); if (o.id === V.note) setTimeout(redesenhaAberta, 0); }
+    c.deleted = true; c.updated = Date.now(); q++;
+  }
+  if (q) { persist(); setTimeout(() => { refresh(); Novo.cartao((q === 1 ? 'Uma cópia "(conflito)" foi juntada à nota original' : q + ' cópias "(conflito)" foram juntadas às notas originais') + '. Há um aparelho com o Belisco antigo.', 'Entenda', () => say('Um computador ou celular seu ainda usa uma versão antiga do Belisco, que cria essas cópias. Atualize-o ou use a versão do site nele. Nada foi perdido: o conteúdo está na nota original, e a cópia está na lixeira.')); }, 50); }
+  return q;
 }
 
 /* ---------------- inicio ---------------- */
@@ -1487,7 +1495,7 @@ async function init() {
   if (proOn()) loadPro();
   // ao sair da tela o celular pode encerrar o app a qualquer momento: grava na hora; ao voltar, le o que outra janela gravou
   document.addEventListener('visibilitychange', async () => { if (document.hidden) { if (saveT) { clearTimeout(saveT); saveT = 0; Adapters.local.save(S); Sync.schedule(); } } else if (await juntarJanela()) { if (!document.querySelector('dialog[open]')) redesenhaAberta(); } });
-  limpaConflitos();
+  curaConflitos();
   Copias.iniciar(); Novo.iniciar(); Receber.ver(); document.addEventListener('visibilitychange', () => { if (!document.hidden) Receber.ver(); });
   Sync.start(); Shared.start(); Shared.fromDrive();
   drainInbox(); if (bus) bus.onmessage = () => drainInbox(); addEventListener('focus', drainInbox); document.addEventListener('visibilitychange', () => { if (!document.hidden) drainInbox(); });

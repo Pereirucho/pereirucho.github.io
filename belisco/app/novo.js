@@ -3,6 +3,7 @@
    Na Framboesa OS olha o repositorio do sistema, porque la quem atualiza e o "Atualizacoes".
    Web: ja abre sempre na ultima versao; aqui so mostra o que mudou. Mudou a versao? Acrescente em NOVIDADES (o build-site.js gera o versao.json daqui). */
 const NOVIDADES = {
+  '0.8.4': ['Cópias "(conflito)" criadas por um computador com versão antiga voltam sozinhas para a nota original.'],
   '0.8.3': ['Anexar arquivo ou foto no celular não falha mais ao voltar do seletor.', 'Gravação de áudio com tempo, volume e aviso quando não há som. Trocar de nota não perde mais a gravação.', 'Quando a IA falha, o Belisco tenta de novo e explica o motivo.'],
   '0.8.2': ['Resumo com IA de PDF, Word e gravações de áudio, com transcrição guardada na nota.', 'O resumo aceita a chave do Google Gemini.', 'Arquivos anexados entram no lugar do cursor, sempre depois do título.'],
   '0.8.1': ['Fim das notas "(conflito)" ao lançar recibos em sequência ou usar dois aparelhos: o Belisco junta as mudanças na mesma nota.', 'As cópias "(conflito)" que não têm nada a mais que a original vão sozinhas para a lixeira.', 'O app instalado e o navegador do mesmo celular não atrapalham mais um ao outro.'],
@@ -61,6 +62,6 @@ const Novo = (() => {
     el.querySelector('#nva').onchange = async e => { const k = await cfg(); if (e.target.checked) delete k.off; else k.off = 1; await kvSet(CFG, k); };
     el.querySelector('#nvp').onclick = async e => { const b = e.target; b.disabled = true; try { const n = await procurar(); if (n) detalhe(n); else say('Você já está na última versão.'); } catch (x) { say('Não consegui verificar agora. Confira a internet e tente de novo.'); } b.disabled = false; };
   }
-  return { VER, iniciar, rotina, procurar, rodape, maior, doApt };
+  return { cartao, VER, iniciar, rotina, procurar, rodape, maior, doApt };
 })();
 if (typeof module !== 'undefined') module.exports = { NOVIDADES }; // usado pelo build-site.js
